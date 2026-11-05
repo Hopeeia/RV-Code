@@ -8,5 +8,6 @@
 	"analyze": "静态分析工程",
 	"run": "运行 QEMU 并验证 UART",
 	"editor": "RV-Code 工程配置",
-	"corePath": "RV-Code C++ 工程程序的绝对路径。留空使用内置程序。"
+	"corePath": "RV-Code C++ 工程程序的绝对路径。留空使用内置程序。",
+	"clangdPath": "clangd 可执行文件的绝对路径。留空使用内置的 C/C++ 语言服务器。"
 }

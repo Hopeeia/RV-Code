@@ -38,17 +38,36 @@ test('rejects build directories outside the project before creating files', () =
 	save(base);
 });
 
+test('prepares a real compilation database for language services before any firmware build', () => {
+	const result = execute('language-config');
+	assert.equal(result.status, 0, result.stdout + result.stderr);
+	const configuration = JSON.parse(result.stdout.split(/\r?\n/).find(line => line.startsWith('RV_LANGUAGE_CONFIG=')).slice('RV_LANGUAGE_CONFIG='.length));
+	assert.deepEqual({ drivers: configuration.queryDrivers.map(driver => path.basename(driver)), database: fs.existsSync(path.join(configuration.compilationDatabase, 'compile_commands.json')), firmware: fs.existsSync(path.join(configuration.compilationDatabase, 'Firmware.elf')) }, {
+		drivers: [process.platform === 'win32' ? 'riscv-none-elf-gcc.exe' : 'riscv-none-elf-gcc', process.platform === 'win32' ? 'riscv-none-elf-g++.exe' : 'riscv-none-elf-g++'], database: true, firmware: false
+	});
+});
+
 test('builds real firmware and updates source discovery after exclusion and new files', () => {
 	fs.writeFileSync(path.join(directory, 'User/broken.c'), '#error must_not_compile_when_excluded\n');
 	save({ ...base, files: { ...base.files, exclude: ['User/broken.c'] } });
 	let result = execute('build');
 	assert.equal(result.status, 0, result.stdout + result.stderr);
+	assert.doesNotMatch(result.stdout, /The C compiler identification|Building C object|-- Configuring done|> .*cmake/);
+	assert.match(result.stdout, /Memory \(riscv-none-elf-size\)/);
 	const build = path.join(directory, base.build.directory);
 	assert.deepEqual(['Firmware.elf', 'Firmware.bin', 'Firmware.hex', 'Firmware.map'].map(name => fs.statSync(path.join(build, name)).size > 0), [true, true, true, true]);
 	assert.equal(JSON.parse(fs.readFileSync(path.join(build, 'compile_commands.json'))).some(entry => entry.file.endsWith('broken.c')), false);
+	const memory = JSON.parse(fs.readFileSync(path.join(build, 'Firmware.size.json')));
+	assert.equal(memory.ramBytes, memory.text + memory.data + memory.bss);
+	assert.equal(memory.ramImage, true);
+	assert.match(fs.readFileSync(path.join(build, 'build.log'), 'utf8'), /Configuring done/);
+	result = execute('build');
+	assert.equal(result.status, 0, result.stdout + result.stderr);
+	assert.match(result.stdout, /Memory \(riscv-none-elf-size\)/, 'incremental builds still run toolchain size');
 	save(base);
 	result = execute('build');
 	assert.notEqual(result.status, 0);
+	assert.match(result.stdout + result.stderr, /error:.*must_not_compile_when_excluded/);
 	assert.equal(fs.existsSync(path.join(build, 'rv-project.success.json')), false);
 	fs.unlinkSync(path.join(directory, 'User/broken.c'));
 });

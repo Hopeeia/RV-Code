@@ -7,6 +7,7 @@
 	"license": "MIT",
 	"engines": { "vscode": "^1.145.0" },
 	"main": "./out/extension",
+	"dependencies": { "vscode-languageclient": "10.1.1" },
 	"activationEvents": ["workspaceContains:**/*.rvprj"],
 	"capabilities": { "virtualWorkspaces": false, "untrustedWorkspaces": { "supported": false } },
 	"scripts": { "compile": "node ../../node_modules/typescript/bin/tsc6 -p .", "test": "node --test test/*.test.cjs" },
@@ -21,10 +22,17 @@
 		],
 		"customEditors": [{ "viewType": "rvcode.project", "displayName": "%editor%", "selector": [{ "filenamePattern": "*.rvprj" }], "priority": "default" }],
 		"languages": [{ "id": "json", "extensions": [".rvprj"] }],
+		"problemMatchers": [{
+			"name": "rvcode-gcc", "owner": "rvcode-build", "source": "RV-Code Build", "applyTo": "allDocuments", "fileLocation": "autoDetect",
+			"pattern": { "regexp": "^(.*?):([0-9]+):(?:([0-9]+):)?\\s+(fatal error|error|warning):\\s+(.*)$", "file": 1, "line": 2, "column": 3, "severity": 4, "message": 5 }
+		}],
 		"jsonValidation": [{ "fileMatch": "**/*.rvprj", "url": "./schema/rvprj.schema.json" }],
 		"configuration": {
 			"title": "RV-Code",
-			"properties": { "rvcode.corePath": { "type": "string", "default": "", "scope": "machine", "description": "%corePath%" } }
+			"properties": {
+				"rvcode.corePath": { "type": "string", "default": "", "scope": "machine", "description": "%corePath%" },
+				"rvcode.clangdPath": { "type": "string", "default": "", "scope": "machine", "description": "%clangdPath%" }
+			}
 		},
 		"menus": {
 			"explorer/context": [
@@ -32,11 +40,6 @@
 				{ "command": "rvProject.build", "when": "resourceExtname == .rvprj", "group": "rvcode@2" },
 				{ "command": "rvProject.analyze", "when": "resourceExtname == .rvprj", "group": "rvcode@3" },
 				{ "command": "rvProject.run", "when": "resourceExtname == .rvprj", "group": "rvcode@4" }
-			],
-			"editor/title": [
-				{ "command": "rvProject.build", "when": "resourceExtname == .rvprj", "group": "navigation@1" },
-				{ "command": "rvProject.analyze", "when": "resourceExtname == .rvprj", "group": "navigation@2" },
-				{ "command": "rvProject.run", "when": "resourceExtname == .rvprj", "group": "navigation@3" }
 			]
 		},
 		"taskDefinitions": [{ "type": "rvcode", "required": ["project", "action"], "properties": { "project": { "type": "string" }, "action": { "type": "string" } } }]

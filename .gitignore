@@ -23,6 +23,7 @@ vscode.lsif
 vscode.db
 /.profile-oss
 /extensions/rv-project/bin/
+/extensions/rv-project/tools/
 /ExampleProject/**/Build/
 /ExampleProject/**/.rv-code/
 /cli/target

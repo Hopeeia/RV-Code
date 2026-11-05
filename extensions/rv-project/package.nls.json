@@ -8,5 +8,6 @@
 	"analyze": "Analyze Project",
 	"run": "Run QEMU and Verify UART",
 	"editor": "RV-Code Project Configuration",
-	"corePath": "Absolute path to the RV-Code C++ project executable. Empty uses the bundled executable."
+	"corePath": "Absolute path to the RV-Code C++ project executable. Empty uses the bundled executable.",
+	"clangdPath": "Absolute path to clangd. Empty uses the bundled C/C++ language server."
 }

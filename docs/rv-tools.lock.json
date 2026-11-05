@@ -1,6 +1,11 @@
 {
 	"resolvedOn": "2026-11-05",
 	"platform": "win32-x64",
+	"clangd": {
+		"version": "23.1.0",
+		"url": "https://github.com/clangd/clangd/releases/download/23.1.0/clangd-windows-23.1.0.zip",
+		"sha256": "23412a240756a162e7b98a282f36aa2a23a88db5ce16a0cbc4fef7253768c810"
+	},
 	"cmake": {
 		"version": "4.4.5",
 		"url": "https://github.com/Kitware/CMake/releases/download/v4.4.5/cmake-4.4.5-windows-x86_64.zip",

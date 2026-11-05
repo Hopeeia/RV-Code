@@ -4,6 +4,18 @@
 			"component": {
 				"type": "other",
 				"other": {
+					"name": "clangd",
+					"version": "23.1.0",
+					"downloadUrl": "https://github.com/clangd/clangd/releases/download/23.1.0/clangd-windows-23.1.0.zip"
+				}
+			},
+			"license": "Apache-2.0 WITH LLVM-exception",
+			"isOnlyProductionDependency": true
+		},
+		{
+			"component": {
+				"type": "other",
+				"other": {
 					"name": "nlohmann/json",
 					"version": "3.12.0",
 					"downloadUrl": "https://raw.githubusercontent.com/nlohmann/json/v3.12.0/single_include/nlohmann/json.hpp"

@@ -17,7 +17,7 @@
 		} },
 		"tools": { "type": "object", "properties": {
 			"cmake": { "type": "string" }, "ninja": { "type": "string" }, "make": { "type": "string" },
-			"clangTidy": { "type": "string" }, "qemu": { "type": "string" }
+			"clangTidy": { "type": "string" }, "qemu": { "type": "string" }, "clangd": { "type": "string" }
 		} },
 		"build": { "type": "object", "required": ["directory", "type", "generator"], "properties": {
 			"directory": { "type": "string", "minLength": 1, "description": "A subdirectory of the project, relative to the .rvprj file." },

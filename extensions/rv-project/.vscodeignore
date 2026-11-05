@@ -5,3 +5,4 @@ esbuild.mts
 **/*.map
 bin/*.pdb
 bin/*.ilk
+node_modules/**
