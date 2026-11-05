@@ -24,10 +24,17 @@ interface DebugResources {
 	session?: vscode.DebugSession;
 }
 
+interface RestartResources {
+	project: string;
+	server: vscode.TaskExecution;
+	cancellation: vscode.CancellationTokenSource;
+}
+
 /** Uses the selected toolchain's native GDB DAP server and a C++-owned QEMU process. */
 export class QemuDebugger implements vscode.Disposable {
 	private readonly disposables: vscode.Disposable[] = [];
 	private readonly resources = new Map<string, DebugResources>();
+	private readonly restarting = new Map<string, RestartResources>();
 	private readonly preparing = new Set<string>();
 	private readonly lifetime = new vscode.CancellationTokenSource();
 	private readonly children = new Set<ChildProcess>();
@@ -46,7 +53,23 @@ export class QemuDebugger implements vscode.Disposable {
 			resolveDebugConfigurationWithSubstitutedVariables: async (folder, configuration, token) => this.prepare(folder, configuration, token ?? this.lifetime.token)
 		}));
 		this.disposables.push(vscode.debug.registerDebugAdapterDescriptorFactory('rvcode-gdb', {
-			createDebugAdapterDescriptor: session => {
+			createDebugAdapterDescriptor: async session => {
+				const id = session.configuration.rvSession;
+				const restart = this.restarting.get(id);
+				if (restart) {
+					// The IDE's fallback Restart reuses the resolved config without invoking providers again.
+					// Rebuild the target and replace QEMU on the same endpoint before starting another GDB.
+					try {
+						this.release(id);
+						await this.waitForTaskEnd(restart.server);
+						const prepared = await this.prepare(session.workspaceFolder, session.configuration, restart.cancellation.token, { id, port: Number(session.configuration.target.split(':').pop()) });
+						if (!prepared) { throw new Error(vscode.l10n.t('Debug restart was cancelled.')); }
+					} finally {
+						this.restarting.delete(id);
+						restart.cancellation.dispose();
+						this.changed();
+					}
+				}
 				const resources = this.resources.get(session.configuration.rvSession);
 				if (!resources) { throw new Error(vscode.l10n.t('The QEMU debug session is no longer available. Start debugging again.')); }
 				resources.session = session;
@@ -56,20 +79,30 @@ export class QemuDebugger implements vscode.Disposable {
 		this.disposables.push(vscode.debug.registerDebugAdapterTrackerFactory('rvcode-gdb', {
 			createDebugAdapterTracker: session => {
 				let firstStop = true;
+				const generation = this.resources.get(session.configuration.rvSession);
 				return {
+					onWillReceiveMessage: message => {
+						if ((message.command === 'disconnect' || message.command === 'terminate') && message.arguments?.restart) {
+							const id = session.configuration.rvSession;
+							const resources = this.resources.get(id);
+							if (resources && !this.restarting.has(id)) {
+								this.restarting.set(id, { project: resources.project, server: resources.server, cancellation: new vscode.CancellationTokenSource() });
+							}
+						}
+					},
 					onDidSendMessage: message => {
 						if (message.type === 'event' && message.event === 'stopped' && firstStop) {
 							firstStop = false;
 							if (session.configuration.stopAtMain) { void this.stopAtMain(session, message.body.threadId); }
 						}
 					},
-					onError: () => this.release(session.configuration.rvSession),
-					onExit: () => this.release(session.configuration.rvSession)
+					onError: () => this.release(session.configuration.rvSession, generation),
+					onExit: () => this.release(session.configuration.rvSession, generation)
 				};
 			}
 		}));
 		this.disposables.push(vscode.debug.onDidTerminateDebugSession(session => {
-			if (session.type === 'rvcode-gdb') { this.release(session.configuration.rvSession); }
+			if (session.type === 'rvcode-gdb' && !this.restarting.has(session.configuration.rvSession)) { this.release(session.configuration.rvSession); }
 		}));
 		this.disposables.push(vscode.tasks.onDidEndTask(event => {
 			for (const [id, resources] of this.resources) {
@@ -82,7 +115,7 @@ export class QemuDebugger implements vscode.Disposable {
 	}
 
 	isBusy(project: vscode.Uri): boolean {
-		return this.preparing.has(project.fsPath) || [...this.resources.values()].some(resources => resources.project === project.fsPath);
+		return this.preparing.has(project.fsPath) || [...this.resources.values(), ...this.restarting.values()].some(resources => resources.project === project.fsPath);
 	}
 
 	async start(uri?: vscode.Uri): Promise<void> {
@@ -95,6 +128,9 @@ export class QemuDebugger implements vscode.Disposable {
 	}
 
 	stop(project: vscode.Uri): void {
+		for (const restart of this.restarting.values()) {
+			if (restart.project === project.fsPath) { restart.cancellation.cancel(); }
+		}
 		for (const resources of this.resources.values()) {
 			if (resources.project === project.fsPath) {
 				if (resources.session) { void vscode.debug.stopDebugging(resources.session); }
@@ -112,23 +148,24 @@ export class QemuDebugger implements vscode.Disposable {
 		}
 	}
 
-	private async prepare(folder: vscode.WorkspaceFolder | undefined, configuration: vscode.DebugConfiguration, token: vscode.CancellationToken): Promise<vscode.DebugConfiguration | undefined> {
+	private async prepare(folder: vscode.WorkspaceFolder | undefined, configuration: vscode.DebugConfiguration, token: vscode.CancellationToken, restart?: { id: string; port: number }): Promise<vscode.DebugConfiguration | undefined> {
 		if (!vscode.workspace.isTrusted) { throw new Error(vscode.l10n.t('Trust the workspace before running project tools.')); }
 		const requested = configuration.project ? vscode.Uri.file(path.resolve(folder?.uri.fsPath ?? '', configuration.project)) : undefined;
 		const project = await this.selectProject(requested);
 		if (!project || token.isCancellationRequested || this.disposed) { return undefined; }
-		if (this.isBusy(project) || vscode.tasks.taskExecutions.some(execution => execution.task.definition.type === 'rvcode' && execution.task.definition.project === project.fsPath)) {
+		if ((!restart && this.isBusy(project)) || this.preparing.has(project.fsPath) || vscode.tasks.taskExecutions.some(execution => execution.task.definition.type === 'rvcode' && execution.task.definition.project === project.fsPath)) {
 			throw new Error(vscode.l10n.t('A task is already running for this project. Stop it before starting another.'));
 		}
-		const id = randomUUID();
+		const id = restart?.id ?? randomUUID();
 		this.preparing.add(project.fsPath);
 		this.changed();
 		try {
 			if (!await vscode.workspace.saveAll(false)) { return undefined; }
 			const native = await this.configuration(project);
+			if (restart && native.program !== configuration.program) { throw new Error(vscode.l10n.t('The debug build directory changed. Start a new debug session to use the new directory.')); }
 			if (token.isCancellationRequested || this.disposed) { return undefined; }
 			if (!await this.buildFirmware(project, token)) { throw new Error(vscode.l10n.t('Debug firmware build failed. Fix the reported errors before starting GDB.')); }
-			const port = await this.availablePort();
+			const port = restart?.port ?? await this.availablePort();
 			if (token.isCancellationRequested || this.disposed) { return undefined; }
 			const task = new vscode.Task({ type: 'rvcode', project: project.fsPath, action: 'debug-server', session: id }, vscode.workspace.getWorkspaceFolder(project) ?? vscode.TaskScope.Workspace,
 				vscode.l10n.t('QEMU Debug UART'), 'RV-Code', new vscode.ProcessExecution(this.getCore(), ['debug-server', project.fsPath, String(port)], { cwd: native.root }));
@@ -205,9 +242,22 @@ export class QemuDebugger implements vscode.Disposable {
 		throw new Error(vscode.l10n.t('QEMU GDB server did not start. Inspect the QEMU Debug UART terminal.'));
 	}
 
-	private release(id: string): void {
+	private async waitForTaskEnd(execution: vscode.TaskExecution): Promise<void> {
+		if (!vscode.tasks.taskExecutions.includes(execution)) { return; }
+		let listener: vscode.Disposable | undefined;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		try {
+			await new Promise<void>((resolve, reject) => {
+				listener = vscode.tasks.onDidEndTask(event => { if (event.execution === execution) { resolve(); } });
+				timer = setTimeout(() => reject(new Error(vscode.l10n.t('The previous QEMU process did not stop. Stop debugging and try again.'))), 15000);
+				if (!vscode.tasks.taskExecutions.includes(execution)) { resolve(); }
+			});
+		} finally { listener?.dispose(); if (timer) { clearTimeout(timer); } }
+	}
+
+	private release(id: string, expected?: DebugResources): void {
 		const resources = this.resources.get(id);
-		if (!resources) { return; }
+		if (!resources || (expected && resources !== expected)) { return; }
 		this.resources.delete(id);
 		resources.cancellation?.dispose();
 		if (vscode.tasks.taskExecutions.includes(resources.server)) { resources.server.terminate(); }
@@ -217,6 +267,8 @@ export class QemuDebugger implements vscode.Disposable {
 	dispose(): void {
 		this.disposed = true;
 		this.lifetime.cancel();
+		for (const restart of this.restarting.values()) { restart.cancellation.cancel(); restart.cancellation.dispose(); }
+		this.restarting.clear();
 		for (const child of this.children) { child.kill(); }
 		for (const id of this.resources.keys()) { this.release(id); }
 		for (const disposable of this.disposables) { disposable.dispose(); }

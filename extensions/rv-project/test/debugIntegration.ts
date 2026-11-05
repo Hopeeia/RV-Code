@@ -96,6 +96,24 @@ export async function run(): Promise<void> {
 		await active.customRequest('continue', { threadId });
 		await waitFor(() => fs.readFileSync(path.join(buildDirectory, 'qemu-debug.log'), 'utf8').includes('GDB counter=10'), 'debug UART from real firmware');
 		await resumeAndWait('pause');
+		const sourceDocument = await vscode.workspace.openTextDocument(vscode.Uri.file(sourcePath));
+		const edit = new vscode.WorkspaceEdit();
+		edit.replace(sourceDocument.uri, new vscode.Range(sourceDocument.positionAt(0), sourceDocument.positionAt(sourceDocument.getText().length)), probe.replace('int local = 7;', 'int local = 12;'));
+		assert.ok(await vscode.workspace.applyEdit(edit));
+		for (const running of [false, true]) {
+			if (running) { await active.customRequest('continue', { threadId }); }
+			const previous = stopped;
+			await vscode.commands.executeCommand('workbench.action.debug.restart');
+			await waitFor(() => stopped >= previous + 2, running ? 'one-click rerun while running' : 'one-click rerun while paused');
+			frame = (await frames())[0];
+			assert.equal(frame.name, 'main');
+			assert.equal(await evaluate('debug_counter', frame.id), '0', 'rerun resets target RAM');
+			await resumeAndWait('continue');
+			frame = (await frames())[0];
+			assert.equal(frame.line, 8, 'source breakpoint is retained across reruns');
+			assert.equal(await evaluate('local', frame.id), '12', 'rerun saves and rebuilds edited source');
+		}
+		console.log('One-click rerun passed while paused/running: rebuilt edits, fresh target RAM and retained breakpoints.');
 		await vscode.commands.executeCommand('rvProject.stop');
 		await waitFor(() => !vscode.debug.activeDebugSession && !vscode.tasks.taskExecutions.some(execution => execution.task.definition.action === 'debug-server'), 'GDB and QEMU cleanup');
 		vscode.debug.removeBreakpoints([breakpoint]);

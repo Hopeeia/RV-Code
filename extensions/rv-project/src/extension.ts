@@ -179,7 +179,10 @@ export function activate(context: vscode.ExtensionContext): void {
 	context.subscriptions.push(vscode.commands.registerCommand('rvProject.stop', () => {
 		if (currentProject) {
 			qemuDebugger?.stop(currentProject);
-			for (const execution of running(currentProject)) { execution.terminate(); }
+			for (const execution of running(currentProject)) {
+				// Debugger shutdown owns the QEMU service lifetime, including during Restart.
+				if (execution.task.definition.action !== 'debug-server') { execution.terminate(); }
+			}
 		}
 	}));
 	context.subscriptions.push(vscode.commands.registerCommand('rvProject.languageStatus', () => languageService.getState()));
