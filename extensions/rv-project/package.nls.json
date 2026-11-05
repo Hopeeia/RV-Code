@@ -1,0 +1,12 @@
+{
+	"displayName": "RV-Code Projects",
+	"description": "Configure and build RISC-V .rvprj projects using the RV-Code C++ core.",
+	"open": "Open Project",
+	"configure": "Edit Project Configuration",
+	"build": "Build Firmware",
+	"clean": "Clean Firmware",
+	"analyze": "Analyze Project",
+	"run": "Run QEMU and Verify UART",
+	"editor": "RV-Code Project Configuration",
+	"corePath": "Absolute path to the RV-Code C++ project executable. Empty uses the bundled executable."
+}

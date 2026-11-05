@@ -1,0 +1,16 @@
+# Copyright (c) Microsoft Corporation. All rights reserved.
+# Licensed under the MIT License. See License.txt in the project root.
+cmake_minimum_required(VERSION 3.24)
+project(rv_project LANGUAGES CXX)
+add_executable(rv-project src/main.cpp)
+target_compile_features(rv-project PRIVATE cxx_std_17)
+target_include_directories(rv-project PRIVATE third_party)
+if(MSVC)
+	target_compile_options(rv-project PRIVATE /W4 /utf-8 /EHsc)
+else()
+	target_compile_options(rv-project PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+set_target_properties(rv-project PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../../extensions/rv-project/bin")
+foreach(config DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
+	set_target_properties(rv-project PROPERTIES RUNTIME_OUTPUT_DIRECTORY_${config} "${CMAKE_CURRENT_SOURCE_DIR}/../../extensions/rv-project/bin")
+endforeach()

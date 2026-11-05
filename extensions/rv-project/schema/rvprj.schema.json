@@ -1,0 +1,42 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema#",
+	"title": "RV-Code Project",
+	"type": "object",
+	"required": ["schemaVersion", "name", "target", "toolchain", "build", "files", "linker"],
+	"properties": {
+		"schemaVersion": { "const": 1 },
+		"name": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$" },
+		"target": { "type": "object", "required": ["board", "arch", "abi"], "properties": {
+			"board": { "type": "string", "default": "qemu-rv32-virt" },
+			"arch": { "type": "string", "pattern": "^[A-Za-z0-9_]+$", "default": "rv32imac_zicsr" },
+			"abi": { "type": "string", "pattern": "^[A-Za-z0-9_]+$", "default": "ilp32" }
+		} },
+		"toolchain": { "type": "object", "required": ["root"], "properties": {
+			"root": { "type": "string", "minLength": 1, "description": "Toolchain root or bin directory." },
+			"prefix": { "type": "string", "description": "Empty automatically detects a unique RISC-V GCC prefix." }
+		} },
+		"tools": { "type": "object", "properties": {
+			"cmake": { "type": "string" }, "ninja": { "type": "string" }, "make": { "type": "string" },
+			"clangTidy": { "type": "string" }, "qemu": { "type": "string" }
+		} },
+		"build": { "type": "object", "required": ["directory", "type", "generator"], "properties": {
+			"directory": { "type": "string", "minLength": 1, "description": "A subdirectory of the project, relative to the .rvprj file." },
+			"type": { "enum": ["Debug", "Release", "RelWithDebInfo", "MinSizeRel"] },
+			"generator": { "enum": ["Ninja", "MinGW Makefiles", "Unix Makefiles"] }
+		} },
+		"files": { "type": "object", "required": ["sourceDirectories"], "properties": {
+			"sourceDirectories": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+			"includeDirectories": { "type": "array", "items": { "type": "string" } },
+			"exclude": { "type": "array", "items": { "type": "string" }, "description": "Exact file/directory paths, not glob patterns." }
+		} },
+		"linker": { "type": "object", "required": ["script"], "properties": { "script": { "type": "string", "minLength": 1 } } },
+		"language": { "type": "object", "properties": { "cStandard": { "enum": [90, 99, 11, 17, 23] }, "cppStandard": { "enum": [11, 14, 17, 20, 23] } } },
+		"defines": { "type": "array", "items": { "type": "string" } },
+		"analysis": { "type": "object", "properties": { "checks": { "type": "string", "default": "-*,clang-analyzer-*" }, "warningsAsErrors": { "type": "boolean", "default": true } } },
+		"qemu": { "type": "object", "properties": {
+			"memoryMiB": { "type": "integer", "minimum": 16, "maximum": 2048 },
+			"timeoutSeconds": { "type": "integer", "minimum": 1, "maximum": 300 },
+			"expectedOutput": { "type": "string", "minLength": 1 }
+		} }
+	}
+}

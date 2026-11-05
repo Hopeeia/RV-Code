@@ -2,6 +2,18 @@
 	"registrations": [
 		{
 			"component": {
+				"type": "other",
+				"other": {
+					"name": "nlohmann/json",
+					"version": "3.12.0",
+					"downloadUrl": "https://raw.githubusercontent.com/nlohmann/json/v3.12.0/single_include/nlohmann/json.hpp"
+				}
+			},
+			"license": "MIT",
+			"isOnlyProductionDependency": true
+		},
+		{
+			"component": {
 				"type": "git",
 				"git": {
 					"name": "chromium",

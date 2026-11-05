@@ -22,6 +22,9 @@ test-results*.xml
 vscode.lsif
 vscode.db
 /.profile-oss
+/extensions/rv-project/bin/
+/ExampleProject/**/Build/
+/ExampleProject/**/.rv-code/
 /cli/target
 /cli/openssl
 /copilot_shim/target

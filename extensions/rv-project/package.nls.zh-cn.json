@@ -1,0 +1,12 @@
+{
+	"displayName": "RV-Code 工程管理",
+	"description": "通过 RV-Code C++ 核心配置并编译 RISC-V .rvprj 工程。",
+	"open": "打开工程",
+	"configure": "编辑工程配置",
+	"build": "编译固件",
+	"clean": "清理固件",
+	"analyze": "静态分析工程",
+	"run": "运行 QEMU 并验证 UART",
+	"editor": "RV-Code 工程配置",
+	"corePath": "RV-Code C++ 工程程序的绝对路径。留空使用内置程序。"
+}

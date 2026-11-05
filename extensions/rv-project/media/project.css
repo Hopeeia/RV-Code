@@ -1,0 +1,18 @@
+/* Copyright (c) Microsoft Corporation. All rights reserved. Licensed under the MIT License. */
+body { max-width: 880px; margin: 0 auto; padding: 32px; color: var(--vscode-foreground); font-family: var(--vscode-font-family); }
+header { margin-bottom: 24px; }
+.eyebrow { color: var(--vscode-descriptionForeground); font-size: 11px; letter-spacing: 0.1em; }
+h1 { font-weight: 500; margin: 8px 0; }
+header p { line-height: 1.6; }
+nav { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 32px; }
+button { padding: 8px 12px; border: 1px solid var(--vscode-button-border, transparent); border-radius: 4px; background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); cursor: pointer; font: inherit; }
+button[data-action=build] { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
+button:hover { background: var(--vscode-button-secondaryHoverBackground); }
+button[data-action=build]:hover { background: var(--vscode-button-hoverBackground); }
+form { display: flex; flex-direction: column; gap: 8px; }
+label { margin-top: 12px; }
+input, textarea { box-sizing: border-box; width: 100%; border: 1px solid var(--vscode-input-border, transparent); border-radius: 2px; padding: 8px; font-family: var(--vscode-editor-font-family); font-size: var(--vscode-editor-font-size); color: var(--vscode-input-foreground); background: var(--vscode-input-background); }
+textarea { resize: vertical; }
+form button { align-self: flex-start; }
+input:focus, textarea:focus, button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
+#status { color: var(--vscode-descriptionForeground); }

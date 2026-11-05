@@ -1,0 +1,7 @@
+src/**
+test/**
+tsconfig.json
+esbuild.mts
+**/*.map
+bin/*.pdb
+bin/*.ilk

@@ -1,4 +1,7 @@
 # Visual Studio Code - Open Source ("Code - OSS")
+
+RV-Code RISC-V project support: see [`.rvprj` configuration, native core build, SampleProject and validation](docs/rv-project.md). Run `npm run rv:start -- E:\RISCV\ExampleProject\SampleProject\SampleProject.rvprj` from this checkout after preparing the Code - OSS build.
+
 [![Feature Requests](https://img.shields.io/github/issues/microsoft/vscode/feature-request.svg)](https://github.com/microsoft/vscode/issues?q=is%3Aopen+is%3Aissue+label%3Afeature-request+sort%3Areactions-%2B1-desc)
 [![Bugs](https://img.shields.io/github/issues/microsoft/vscode/bug.svg)](https://github.com/microsoft/vscode/issues?utf8=✓&q=is%3Aissue+is%3Aopen+label%3Abug)
 
