@@ -6,6 +6,8 @@ Open this folder in the modified RV-Code IDE and open `SampleProject.rvprj`. Sel
 
 Build output shows warnings/errors and a toolchain `size` summary; the full output is saved in `Build/Debug/build.log`, and structured memory data in `Firmware.size.json`. Bundled clangd provides C/C++ completion, navigation and live Problems without requiring a successful firmware build first.
 
+Use **Debug** in the bottom status bar or **F5** to build a separate Debug ELF in `Build/GDB`, start a paused QEMU GDB server and open the IDE's native debugger. The selected xPack toolchain's `gdb-py3` is detected automatically. Execution stops at `main` by default; use source breakpoints, stepping, Variables/Registers and Watch normally. UART remains available in the **QEMU Debug UART** task terminal. **Shift+F5** or **Stop** ends GDB and QEMU. The normal Build/Run configuration is preserved.
+
 The C++ core owns project validation, toolchain discovery, source/header collection, CMake generation, compilation, analysis and QEMU execution. `.rv-code/generated/CMakeLists.txt` is generated; edit `.rvprj` instead. Relative paths resolve against the project file, not the active workspace or shell directory.
 
 `HAL/syscalls.c` routes newlib `printf`/`puts` output to the UART through `_write`. Application code in `User/init.c` only needs `<stdio.h>` and `main()`; it must not define another `_write`. Replacing the demo with `printf("Hello RISC-V World! (Running on RV32IMAC)\n");` followed by an infinite loop works with the existing startup and linker script. This HAL targets QEMU `virt`, not a physical MCU.

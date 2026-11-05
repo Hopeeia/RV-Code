@@ -248,8 +248,12 @@ struct Project {
 	fs::path file, root, build, toolBin;
 	std::string prefix;
 
-	explicit Project(const fs::path& projectFile) : file(fs::absolute(projectFile)), root(file.parent_path()) {
+	explicit Project(const fs::path& projectFile, bool debugging = false) : file(fs::absolute(projectFile)), root(file.parent_path()) {
 		data = Json::parse(readFile(file));
+		if (debugging) {
+			data.at("build")["directory"] = data.value("debug", Json::object()).value("buildDirectory", "Build/GDB");
+			data.at("build")["type"] = "Debug";
+		}
 		if (data.at("schemaVersion") != 1) { throw std::runtime_error("Unsupported .rvprj schemaVersion"); }
 		for (const auto* key : {"name", "target", "toolchain", "build", "files", "linker"}) {
 			if (!data.contains(key)) { throw std::runtime_error(std::string("Missing project field: ") + key); }
@@ -491,26 +495,62 @@ struct Project {
 		return status;
 	}
 
-	int run() const {
-		const auto configuration = data.value("qemu", Json::object());
+	std::vector<std::string> qemuArguments() const {
 		if (data.at("target").value("board", "") != "qemu-rv32-virt") { throw std::runtime_error("QEMU Run requires the qemu-rv32-virt target"); }
+		const auto memory = data.value("qemu", Json::object()).value("memoryMiB", 128u);
+		if (memory < 16 || memory > 2048) { throw std::runtime_error("Invalid QEMU memory size"); }
+		return {"-machine", "virt", "-cpu", "rv32", "-smp", "1", "-m", std::to_string(memory) + "M", "-bios", "none", "-kernel", (build / "Firmware.elf").u8string(), "-display", "none", "-monitor", "none", "-serial", "stdio"};
+	}
+
+	Json debugConfiguration() const {
+		qemuArguments();
+		const auto tools = data.value("tools", Json::object());
+		fs::path gdb;
+		if (!tools.value("gdb", "").empty()) { gdb = tool("gdb", ""); }
+		else {
+			try { gdb = compiler("gdb-py3"); }
+			catch (const std::runtime_error&) { gdb = compiler("gdb"); }
+		}
+		std::string output;
+		const int result = execute(gdb, {"--batch", "--nx", "-ex", "python import gdb.dap; print('RV_DAP_READY')"}, root, 15, true, {}, &output);
+		if (result != 0 || output.find("RV_DAP_READY") == std::string::npos) {
+			throw std::runtime_error("The selected GDB requires Python and gdb.dap support. Select the toolchain's gdb-py3 executable in tools.gdb.");
+		}
+		return {{"root", root.generic_u8string()}, {"gdb", gdb.generic_u8string()}, {"program", (build / "Firmware.elf").generic_u8string()}, {"buildDirectory", build.generic_u8string()}, {"stopAtMain", data.value("debug", Json::object()).value("stopAtMain", true)}};
+	}
+
+	int debugServer(unsigned port) const {
+		if (port < 1024 || port > 65535) { throw std::runtime_error("Invalid QEMU GDB port"); }
+		if (!fs::is_regular_file(build / "rv-project.success.json") || !fs::is_regular_file(build / "Firmware.elf")) { throw std::runtime_error("Build debug firmware before starting QEMU GDB"); }
+		auto arguments = qemuArguments();
+		arguments.insert(arguments.end(), {"-S", "-gdb", "tcp:127.0.0.1:" + std::to_string(port)});
+		writeFile(build / "qemu-debug.log", "");
+		return execute(tool("qemu", "qemu-system-riscv32"), arguments, root, 0, false, build / "qemu-debug.log", nullptr, true);
+	}
+
+	int run() const {
 		// Always rebuild so source edits and configuration changes cannot run stale firmware.
 		const int result = compile();
 		if (result != 0) { return result; }
-		const auto memory = configuration.value("memoryMiB", 128u);
-		if (memory < 16 || memory > 2048) { throw std::runtime_error("Invalid QEMU memory size"); }
 		writeFile(build / "qemu.log", "");
 		// The emulator owns the run lifetime. Forward its console directly, without test assertions or a deadline.
-		return execute(tool("qemu", "qemu-system-riscv32"), {"-machine", "virt", "-cpu", "rv32", "-smp", "1", "-m", std::to_string(memory) + "M", "-bios", "none", "-kernel", (build / "Firmware.elf").u8string(), "-display", "none", "-monitor", "none", "-serial", "stdio"}, root, 0, false, build / "qemu.log", nullptr, true);
+		return execute(tool("qemu", "qemu-system-riscv32"), qemuArguments(), root, 0, false, build / "qemu.log", nullptr, true);
 	}
 };
 }
 
 int runMain(const std::vector<std::string>& arguments) {
 	try {
-		if (arguments.size() != 3) { throw std::runtime_error("Usage: rv-project <validate|discover|configure|build|clean|analyze|run> <project.rvprj>"); }
+		if (arguments.size() < 3 || arguments.size() > 4) { throw std::runtime_error("Usage: rv-project <validate|discover|configure|build|clean|analyze|run|debug-config|debug-build|debug-server> <project.rvprj> [port]"); }
 		const std::string action = arguments[1];
-		const Project project{fs::u8path(arguments[2])};
+		if (arguments.size() == 4 && action != "debug-server") { throw std::runtime_error("Unexpected port argument"); }
+		const Project project{fs::u8path(arguments[2]), action.rfind("debug-", 0) == 0};
+		if (action == "debug-config") { std::cout << "RV_DEBUG_CONFIG=" << project.debugConfiguration().dump() << std::endl; return 0; }
+		if (action == "debug-build") { return project.compile(); }
+		if (action == "debug-server") {
+			if (arguments.size() != 4 || !std::regex_match(arguments[3], std::regex("[0-9]{4,5}"))) { throw std::runtime_error("Specify a QEMU GDB port between 1024 and 65535"); }
+			return project.debugServer(static_cast<unsigned>(std::stoul(arguments[3])));
+		}
 		if (action == "language-config") {
 			const auto language = project.languageConfiguration();
 			std::cout << "RV_LANGUAGE_CONFIG=" << language.dump() << std::endl;

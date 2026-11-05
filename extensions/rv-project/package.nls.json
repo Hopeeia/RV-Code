@@ -7,6 +7,9 @@
 	"clean": "Clean Firmware",
 	"analyze": "Analyze Project",
 	"run": "Run QEMU",
+	"debug": "Debug QEMU",
+	"debugProject": "Path to the .rvprj file. Empty uses the active RV-Code project.",
+	"stopAtMain": "Run from reset to main before stopping. Otherwise stop at the QEMU reset entry.",
 	"editor": "RV-Code Project Configuration",
 	"corePath": "Absolute path to the RV-Code C++ project executable. Empty uses the bundled executable.",
 	"clangdPath": "Absolute path to clangd. Empty uses the bundled C/C++ language server."

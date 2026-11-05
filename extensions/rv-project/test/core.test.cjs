@@ -124,3 +124,40 @@ test('HAL supplies printf for an application with only stdio and main', async co
 		fs.writeFileSync(source, original);
 	}
 });
+
+test('debug configuration selects toolchain GDB DAP and validates a separate build directory', () => {
+	save({ ...base, tools: { ...base.tools, gdb: '' }, build: { ...base.build, type: 'Release' } });
+	const result = execute('debug-config');
+	assert.equal(result.status, 0, result.stdout + result.stderr);
+	const configuration = JSON.parse(result.stdout.split(/\r?\n/).find(line => line.startsWith('RV_DEBUG_CONFIG=')).slice('RV_DEBUG_CONFIG='.length));
+	assert.match(configuration.gdb, /riscv-none-elf-gdb-py3(?:\.exe)?$/);
+	assert.equal(configuration.buildDirectory, path.join(directory, 'Build/GDB').replaceAll('\\', '/'));
+	assert.equal(JSON.parse(fs.readFileSync(projectPath, 'utf8')).build.type, 'Release');
+	save({ ...base, debug: { buildDirectory: '../escape' } });
+	assert.match(execute('debug-config').stderr, /Build directory must be a subdirectory/);
+	save(base);
+});
+
+test('debug preflight rejects GDB without Python/DAP support', () => {
+	const gdb = path.join(base.toolchain.root, 'bin', process.platform === 'win32' ? 'riscv-none-elf-gdb.exe' : 'riscv-none-elf-gdb');
+	save({ ...base, tools: { ...base.tools, gdb } });
+	const result = execute('debug-config');
+	assert.notEqual(result.status, 0);
+	assert.match(result.stderr, /requires Python and gdb.dap/);
+	save(base);
+});
+
+test('debug builds force symbols without changing Release configuration and invalidate failed firmware', () => {
+	save({ ...base, build: { ...base.build, type: 'Release' } });
+	let result = execute('debug-build');
+	assert.equal(result.status, 0, result.stdout + result.stderr);
+	const build = path.join(directory, 'Build/GDB');
+	assert.match(fs.readFileSync(path.join(build, 'CMakeCache.txt'), 'utf8'), /CMAKE_BUILD_TYPE:STRING=Debug/);
+	fs.writeFileSync(path.join(directory, 'User/debug-defect.c'), '#error debug_build_must_fail\n');
+	try {
+		result = execute('debug-build');
+		assert.notEqual(result.status, 0);
+		assert.equal(fs.existsSync(path.join(build, 'rv-project.success.json')), false);
+		assert.equal(JSON.parse(fs.readFileSync(projectPath, 'utf8')).build.type, 'Release');
+	} finally { fs.unlinkSync(path.join(directory, 'User/debug-defect.c')); save(base); }
+});

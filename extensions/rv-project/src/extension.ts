@@ -6,13 +6,14 @@ import * as vscode from 'vscode';
 import * as path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { CppLanguageService } from './languageService';
+import { QemuDebugger } from './debugService';
 
 interface ProjectConfiguration {
 	schemaVersion: number;
 	name: string;
 	target: { board: string; arch: string; abi: string };
 	toolchain: { root: string; prefix?: string };
-	tools?: { cmake?: string; ninja?: string; make?: string; clangTidy?: string; qemu?: string; clangd?: string };
+	tools?: { cmake?: string; ninja?: string; make?: string; clangTidy?: string; qemu?: string; clangd?: string; gdb?: string };
 	build: { directory: string; type: string; generator: string };
 	files: { sourceDirectories: string[]; includeDirectories?: string[]; exclude?: string[] };
 	linker: { script: string };
@@ -39,7 +40,7 @@ function escapeHtml(value: string): string {
 
 /** Connects the built-in project UI to the native C++ core using process tasks, without a shell. */
 export function activate(context: vscode.ExtensionContext): void {
-	const guard = (operation: () => Promise<void>) => async () => {
+	const guard = <T>(operation: () => Promise<T>) => async () => {
 		try { await operation(); }
 		catch (error) { void vscode.window.showErrorMessage(vscode.l10n.t('RV-Code: {0}', error instanceof Error ? error.message : String(error))); }
 	};
@@ -63,6 +64,7 @@ export function activate(context: vscode.ExtensionContext): void {
 	const actions = [
 		{ action: 'build', icon: 'tools', label: vscode.l10n.t('Build') },
 		{ action: 'run', icon: 'play', label: vscode.l10n.t('Run') },
+		{ action: 'debug', icon: 'debug-alt', label: vscode.l10n.t('Debug') },
 		{ action: 'analyze', icon: 'checklist', label: vscode.l10n.t('Analyze') },
 		{ action: 'clean', icon: 'trash', label: vscode.l10n.t('Clean') },
 		{ action: 'configure', icon: 'gear', label: vscode.l10n.t('Configure') }
@@ -72,11 +74,11 @@ export function activate(context: vscode.ExtensionContext): void {
 		item.name = `RV-Code ${action.label}`;
 		return { ...action, item };
 	});
-	const stopItem = vscode.window.createStatusBarItem('rvcode.stop', vscode.StatusBarAlignment.Left, 113);
+	const stopItem = vscode.window.createStatusBarItem('rvcode.stop', vscode.StatusBarAlignment.Left, 112);
 	context.subscriptions.push(stopItem);
 	stopItem.text = `$(debug-stop) ${vscode.l10n.t('Stop')}`;
 	stopItem.command = 'rvProject.stop';
-	const memoryItem = vscode.window.createStatusBarItem('rvcode.memory', vscode.StatusBarAlignment.Left, 112);
+	const memoryItem = vscode.window.createStatusBarItem('rvcode.memory', vscode.StatusBarAlignment.Left, 111);
 	context.subscriptions.push(memoryItem);
 	memoryItem.name = vscode.l10n.t('RV-Code Firmware Memory');
 	memoryItem.command = 'rvProject.memory';
@@ -103,7 +105,7 @@ export function activate(context: vscode.ExtensionContext): void {
 		projectItem.text = `$(circuit-board) ${path.basename(project.fsPath, '.rvprj')}`;
 		projectItem.tooltip = vscode.l10n.t('Active project: {0}. Click to select another project.', project.fsPath);
 		projectItem.show();
-		const busy = running(project).length > 0;
+		const busy = running(project).length > 0 || qemuDebugger?.isBusy(project);
 		for (const { action, icon, label, item } of actions) {
 			item.text = `$(${busy && action === 'build' ? 'sync~spin' : icon}) ${label}`;
 			item.command = busy ? undefined : `rvProject.${action}`;
@@ -145,12 +147,12 @@ export function activate(context: vscode.ExtensionContext): void {
 		return (await vscode.window.showOpenDialog({ canSelectMany: false, filters: { 'RV-Code': ['rvprj'] } }))?.[0];
 	};
 
-	const execute = async (action: string, uri?: vscode.Uri): Promise<void> => {
+	const execute = async (action: string, uri?: vscode.Uri): Promise<vscode.TaskExecution | undefined> => {
 		if (!vscode.workspace.isTrusted) { throw new Error(vscode.l10n.t('Trust the workspace before running project tools.')); }
 		const project = await selectProject(uri);
 		if (!project) { return; }
 		if (!await vscode.workspace.saveAll(false)) { return; }
-		if (vscode.tasks.taskExecutions.some(execution => execution.task.definition.type === 'rvcode' && execution.task.definition.project === project.fsPath)) {
+		if (running(project).length || (action !== 'debug-build' && qemuDebugger?.isBusy(project))) {
 			throw new Error(vscode.l10n.t('A task is already running for this project. Stop it before starting another.'));
 		}
 		const core = getCore();
@@ -159,19 +161,27 @@ export function activate(context: vscode.ExtensionContext): void {
 		await languageService.refresh(project);
 		const labels: Record<string, string> = {
 			build: vscode.l10n.t('Build Firmware'), configure: vscode.l10n.t('Configure Project'), clean: vscode.l10n.t('Clean Firmware'),
-			analyze: vscode.l10n.t('Analyze Project'), run: vscode.l10n.t('Run QEMU')
+			analyze: vscode.l10n.t('Analyze Project'), run: vscode.l10n.t('Run QEMU'), 'debug-build': vscode.l10n.t('Build Debug Firmware')
 		};
 		const task = new vscode.Task({ type: 'rvcode', project: project.fsPath, action }, vscode.workspace.getWorkspaceFolder(project) ?? vscode.TaskScope.Workspace,
 			labels[action], 'RV-Code', new vscode.ProcessExecution(core, [action, project.fsPath], { cwd: path.dirname(project.fsPath) }), ['$rvcode-gcc']);
 		task.presentationOptions = { reveal: vscode.TaskRevealKind.Always, panel: vscode.TaskPanelKind.Dedicated, clear: true, echo: false, showReuseMessage: false };
 		if (action === 'build') { task.group = vscode.TaskGroup.Build; }
-		await vscode.tasks.executeTask(task);
+		return vscode.tasks.executeTask(task);
 	};
+	const qemuDebugger = new QemuDebugger(getCore, selectProject, project => execute('debug-build', project), () => { void updateStatus(); });
+	context.subscriptions.push(qemuDebugger);
+	context.subscriptions.push(vscode.commands.registerCommand('rvProject.debug', (uri?: vscode.Uri) => guard(async () => { await qemuDebugger?.start(uri); })()));
 	context.subscriptions.push(vscode.commands.registerCommand('rvProject.select', guard(async () => {
 		const selected = await vscode.window.showQuickPick(projects.map(uri => ({ label: path.basename(uri.fsPath), description: uri.fsPath, uri })), { placeHolder: vscode.l10n.t('Select the active RV-Code project') });
 		if (selected) { currentProject = selected.uri; await context.workspaceState.update('rvcode.activeProject', currentProject.toString()); await updateStatus(); }
 	})));
-	context.subscriptions.push(vscode.commands.registerCommand('rvProject.stop', () => { if (currentProject) { for (const execution of running(currentProject)) { execution.terminate(); } } }));
+	context.subscriptions.push(vscode.commands.registerCommand('rvProject.stop', () => {
+		if (currentProject) {
+			qemuDebugger?.stop(currentProject);
+			for (const execution of running(currentProject)) { execution.terminate(); }
+		}
+	}));
 	context.subscriptions.push(vscode.commands.registerCommand('rvProject.languageStatus', () => languageService.getState()));
 	context.subscriptions.push(vscode.commands.registerCommand('rvProject.memory', guard(async () => {
 		const project = await selectProject();
@@ -230,7 +240,7 @@ export function activate(context: vscode.ExtensionContext): void {
 						{ id: 'includes', label: vscode.l10n.t('Include Directories (One per Line)'), value: (project.files.includeDirectories ?? []).join('\n'), multiline: true },
 						{ id: 'exclude', label: vscode.l10n.t('Excluded Paths (One per Line)'), value: (project.files.exclude ?? []).join('\n'), multiline: true },
 						{ id: 'defines', label: vscode.l10n.t('Preprocessor Definitions (One per Line)'), value: (project.defines ?? []).join('\n'), multiline: true },
-						...(['cmake', 'ninja', 'make', 'clangTidy', 'qemu', 'clangd'] as const).map(id => ({ id, label: id, value: project.tools?.[id] ?? '' }))
+						...(['cmake', 'ninja', 'make', 'clangTidy', 'qemu', 'clangd', 'gdb'] as const).map(id => ({ id, label: id, value: project.tools?.[id] ?? '' }))
 					];
 					const nonce = randomBytes(16).toString('hex');
 					const resource = (name: string) => panel.webview.asWebviewUri(vscode.Uri.joinPath(context.extensionUri, 'media', name));
@@ -265,7 +275,7 @@ export function activate(context: vscode.ExtensionContext): void {
 				project.files = { ...project.files, sourceDirectories: lines('sources'), includeDirectories: lines('includes'), exclude: lines('exclude') };
 				project.defines = lines('defines');
 				project.tools = { ...project.tools };
-				for (const id of ['cmake', 'ninja', 'make', 'clangTidy', 'qemu', 'clangd'] as const) {
+				for (const id of ['cmake', 'ninja', 'make', 'clangTidy', 'qemu', 'clangd', 'gdb'] as const) {
 					if (values[id]) { project.tools[id] = values[id]; } else { delete project.tools[id]; }
 				}
 				const edit = new vscode.WorkspaceEdit();

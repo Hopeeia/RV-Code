@@ -8,7 +8,7 @@
 	"engines": { "vscode": "^1.145.0" },
 	"main": "./out/extension",
 	"dependencies": { "vscode-languageclient": "10.1.1" },
-	"activationEvents": ["workspaceContains:**/*.rvprj"],
+	"activationEvents": ["workspaceContains:**/*.rvprj", "onDebugResolve:rvcode-gdb"],
 	"capabilities": { "virtualWorkspaces": false, "untrustedWorkspaces": { "supported": false } },
 	"scripts": { "compile": "node ../../node_modules/typescript/bin/tsc6 -p .", "test": "node --test test/*.test.cjs" },
 	"contributes": {
@@ -18,7 +18,8 @@
 			{ "command": "rvProject.build", "title": "%build%", "category": "RV-Code", "icon": "$(tools)" },
 			{ "command": "rvProject.clean", "title": "%clean%", "category": "RV-Code" },
 			{ "command": "rvProject.analyze", "title": "%analyze%", "category": "RV-Code", "icon": "$(checklist)" },
-			{ "command": "rvProject.run", "title": "%run%", "category": "RV-Code", "icon": "$(play)" }
+			{ "command": "rvProject.run", "title": "%run%", "category": "RV-Code", "icon": "$(play)" },
+			{ "command": "rvProject.debug", "title": "%debug%", "category": "RV-Code", "icon": "$(debug-alt)" }
 		],
 		"customEditors": [{ "viewType": "rvcode.project", "displayName": "%editor%", "selector": [{ "filenamePattern": "*.rvprj" }], "priority": "default" }],
 		"languages": [{ "id": "json", "extensions": [".rvprj"] }],
@@ -27,6 +28,17 @@
 			"pattern": { "regexp": "^(.*?):([0-9]+):(?:([0-9]+):)?\\s+(fatal error|error|warning):\\s+(.*)$", "file": 1, "line": 2, "column": 3, "severity": 4, "message": 5 }
 		}],
 		"jsonValidation": [{ "fileMatch": "**/*.rvprj", "url": "./schema/rvprj.schema.json" }],
+		"breakpoints": [{ "language": "c" }, { "language": "cpp" }, { "language": "riscv" }],
+		"debuggers": [{
+			"type": "rvcode-gdb", "label": "RV-Code GDB (QEMU)", "languages": ["c", "cpp", "riscv"],
+			"configurationAttributes": {
+				"attach": { "properties": {
+					"project": { "type": "string", "description": "%debugProject%" },
+					"stopAtMain": { "type": "boolean", "default": true, "description": "%stopAtMain%" }
+				} }
+			},
+			"initialConfigurations": [{ "type": "rvcode-gdb", "request": "attach", "name": "RV-Code: Debug QEMU" }]
+		}],
 		"configuration": {
 			"title": "RV-Code",
 			"properties": {
@@ -39,7 +51,8 @@
 				{ "command": "rvProject.configure", "when": "resourceExtname == .rvprj", "group": "rvcode@1" },
 				{ "command": "rvProject.build", "when": "resourceExtname == .rvprj", "group": "rvcode@2" },
 				{ "command": "rvProject.analyze", "when": "resourceExtname == .rvprj", "group": "rvcode@3" },
-				{ "command": "rvProject.run", "when": "resourceExtname == .rvprj", "group": "rvcode@4" }
+				{ "command": "rvProject.run", "when": "resourceExtname == .rvprj", "group": "rvcode@4" },
+				{ "command": "rvProject.debug", "when": "resourceExtname == .rvprj", "group": "rvcode@5" }
 			]
 		},
 		"taskDefinitions": [{ "type": "rvcode", "required": ["project", "action"], "properties": { "project": { "type": "string" }, "action": { "type": "string" } } }]

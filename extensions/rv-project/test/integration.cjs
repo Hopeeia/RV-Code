@@ -119,8 +119,9 @@ exports.run = async () => {
 			if (event.execution.task.definition.type === 'rvcode' && event.execution.task.definition.action === 'run') { simulation = event.execution; }
 		});
 		try {
-			await vscode.commands.executeCommand('rvProject.run', uri);
 			const log = path.join(build, 'qemu.log');
+			fs.rmSync(log, { force: true });
+			await vscode.commands.executeCommand('rvProject.run', uri);
 			await waitFor(() => fs.existsSync(log) && fs.readFileSync(log, 'utf8').includes('Done!') && fs.readFileSync(log, 'utf8').includes('>'), 'real QEMU streams UART including a prompt without a newline');
 			const terminal = vscode.window.terminals.find(terminal => terminal.name.includes('Run QEMU'));
 			assert.ok(terminal, 'QEMU task console is available');

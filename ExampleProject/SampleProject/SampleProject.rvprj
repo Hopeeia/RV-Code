@@ -37,6 +37,10 @@
   "defines": [
     "MCU_RISCV32"
   ],
+  "debug": {
+    "buildDirectory": "Build/GDB",
+    "stopAtMain": true
+  },
   "qemu": {
     "memoryMiB": 128
   },
