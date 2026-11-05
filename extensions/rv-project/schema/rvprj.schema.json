@@ -34,9 +34,7 @@
 		"defines": { "type": "array", "items": { "type": "string" } },
 		"analysis": { "type": "object", "properties": { "checks": { "type": "string", "default": "-*,clang-analyzer-*" }, "warningsAsErrors": { "type": "boolean", "default": true } } },
 		"qemu": { "type": "object", "properties": {
-			"memoryMiB": { "type": "integer", "minimum": 16, "maximum": 2048 },
-			"timeoutSeconds": { "type": "integer", "minimum": 1, "maximum": 300 },
-			"expectedOutput": { "type": "string", "minLength": 1 }
+			"memoryMiB": { "type": "integer", "minimum": 16, "maximum": 2048 }
 		} }
 	}
 }

@@ -30,8 +30,8 @@ npm run rv:start -- E:\RISCV\ExampleProject\SampleProject\SampleProject.rvprj
 3. 用 `Save Configuration` 保存；底部状态栏提供工程选择、`Build`、`Run`、`Analyze`、`Clean` 和 `Configure`，在工程源码、头文件或其他编辑器中均可使用。文件树右键和命令面板也提供工程操作。
 4. 编译终端只显示警告、错误及其必要上下文，成功后显示占用摘要；完整命令与输出写入构建目录的 `build.log`。使用针对所有文档的 `rvcode-gcc` 问题匹配器，将编译诊断接入 Problems，包含当前打开的源文件。
 5. `Analyze` 通过 clang-tidy 分析当前编译单元；默认启用 `clang-analyzer-*` 并将发现的问题视为失败。`analysis.checks` 和 `analysis.warningsAsErrors` 可在 JSON 中设置。
-6. 底栏 `Run` 先重新构建，再运行 QEMU 并捕获虚拟 UART 到 `Build/Debug/qemu-uart.log`；出现配置的预期文本才通过。默认观察 8 秒并停止 QEMU，适用于持续等待的裸机程序。
-7. `Edit JSON` 打开文本配置，支持 schema 提示；C/C++ 标准、分析选项、QEMU 内存/超时/预期文本等完整字段在这里设置。
+6. 底栏 `Run` 先重新构建，再使用真实 `qemu-system-riscv32` 装载 ELF。虚拟 UART 通过 `-serial stdio` 接入任务终端，实时转发输入/输出（包括不带换行的提示）；输出同时记录到 `Build/Debug/qemu.log`。持续运行到 QEMU 自行退出或点击 `Stop`，返回实际进程退出码，不设置测试超时、不判断预期文本。示例打印 `Done!` 后仍保持运行。
+7. `Edit JSON` 打开文本配置，支持 schema 提示；C/C++ 标准、分析选项、QEMU 内存等完整字段在这里设置。旧的 `qemu.timeoutSeconds` / `expectedOutput` 不再使用，可从已有配置删除。
 
 所有操作先保存已有文件；同一工程已有运行任务时拒绝重复启动，底栏显示忙碌状态和 `Stop`。底栏或终端可终止任务；Windows 核心使用 Job Object 回收由其启动的子进程。未受信任的工作区不能运行工具。
 
@@ -61,7 +61,7 @@ npm run rv:start -- E:\RISCV\ExampleProject\SampleProject\SampleProject.rvprj
 | C/C++ 混合验证 | 添加使用 `<array>` 的 C++ 单元，编译与静态分析通过 |
 | QEMU | Windows 11.1.0，RV32 virt：HelloWorld、五条时间戳、Done! |
 | IDE 集成 | 自定义编辑器、配置编辑/保存、源文件中启动编译、Release 编译任务及四类产物通过 |
-| 底栏操作 | 在 init.c 中实际点击 Build / Run，忙碌与停止状态、RAM 更新及 QEMU UART 输出通过 |
+| 底栏操作 | 在 init.c 中实际点击 Build / Run，忙碌与停止状态、RAM 更新及 QEMU UART 输出通过；真实 QEMU 的无换行输出、终端串口输入、持续运行和主动停止已通过隔离集成回归 |
 | 图形表单 | 设置 GNU Make 路径、保存并回读文件；工程操作已移至底栏 |
 | 构建日志与占用 | 仅诊断及占用摘要；完整 build.log、工具链 size 与增量构建占用报告 |
 | C/C++ 语言服务 | 内置 clangd 23.1.0；C/C++ 成员补全、定义跳转、实时诊断及修复后清除通过 |

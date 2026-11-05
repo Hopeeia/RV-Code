@@ -38,9 +38,7 @@
     "MCU_RISCV32"
   ],
   "qemu": {
-    "memoryMiB": 128,
-    "timeoutSeconds": 8,
-    "expectedOutput": "Done!"
+    "memoryMiB": 128
   },
   "tools": {
     "cmake": "E:/RISCV/IDE/RV-Code/.build/rv-tools/CMake/cmake-4.4.5-windows-x86_64/bin/cmake.exe",

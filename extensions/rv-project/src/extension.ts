@@ -159,7 +159,7 @@ export function activate(context: vscode.ExtensionContext): void {
 		await languageService.refresh(project);
 		const labels: Record<string, string> = {
 			build: vscode.l10n.t('Build Firmware'), configure: vscode.l10n.t('Configure Project'), clean: vscode.l10n.t('Clean Firmware'),
-			analyze: vscode.l10n.t('Analyze Project'), run: vscode.l10n.t('Run QEMU and Verify UART')
+			analyze: vscode.l10n.t('Analyze Project'), run: vscode.l10n.t('Run QEMU')
 		};
 		const task = new vscode.Task({ type: 'rvcode', project: project.fsPath, action }, vscode.workspace.getWorkspaceFolder(project) ?? vscode.TaskScope.Workspace,
 			labels[action], 'RV-Code', new vscode.ProcessExecution(core, [action, project.fsPath], { cwd: path.dirname(project.fsPath) }), ['$rvcode-gcc']);

@@ -74,7 +74,7 @@ std::wstring argument(const std::wstring& value) {
 }
 #endif
 
-int execute(const fs::path& program, const std::vector<std::string>& arguments, const fs::path& directory, unsigned timeoutSeconds = 0, bool diagnosticsOnly = false, const fs::path& logPath = {}, std::string* captured = nullptr) {
+int execute(const fs::path& program, const std::vector<std::string>& arguments, const fs::path& directory, unsigned timeoutSeconds = 0, bool diagnosticsOnly = false, const fs::path& logPath = {}, std::string* captured = nullptr, bool streamOutput = false) {
 	std::ofstream log;
 	if (!logPath.empty()) {
 		fs::create_directories(logPath.parent_path());
@@ -102,6 +102,11 @@ int execute(const fs::path& program, const std::vector<std::string>& arguments, 
 	const auto consume = [&](const char* bytes, size_t length) {
 		if (log) { log.write(bytes, static_cast<std::streamsize>(length)); }
 		if (captured) { captured->append(bytes, length); }
+		if (streamOutput) {
+			std::cout.write(bytes, static_cast<std::streamsize>(length)) << std::flush;
+			if (log) { log.flush(); }
+			return;
+		}
 		pending.append(bytes, length);
 		size_t newline;
 		while ((newline = pending.find('\n')) != std::string::npos) {
@@ -131,7 +136,8 @@ int execute(const fs::path& program, const std::vector<std::string>& arguments, 
 		CloseHandle(readPipe); CloseHandle(writePipe);
 		throw std::runtime_error("Cannot create child process job");
 	}
-	if (!CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, directory.c_str(), &startup, &process)) {
+	const DWORD creationFlags = CREATE_SUSPENDED | (streamOutput ? 0 : CREATE_NO_WINDOW);
+	if (!CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, TRUE, creationFlags, nullptr, directory.c_str(), &startup, &process)) {
 		const auto error = GetLastError();
 		CloseHandle(job);
 		CloseHandle(readPipe); CloseHandle(writePipe);
@@ -491,18 +497,11 @@ struct Project {
 		// Always rebuild so source edits and configuration changes cannot run stale firmware.
 		const int result = compile();
 		if (result != 0) { return result; }
-		const auto timeout = configuration.value("timeoutSeconds", 10u);
 		const auto memory = configuration.value("memoryMiB", 128u);
-		if (timeout < 1 || timeout > 300 || memory < 16 || memory > 2048) { throw std::runtime_error("Invalid QEMU timeout or memory size"); }
-		const auto log = build / "qemu-uart.log";
-		fs::remove(log);
-		const int code = execute(tool("qemu", "qemu-system-riscv32"), {"-machine", "virt", "-cpu", "rv32", "-smp", "1", "-m", std::to_string(memory) + "M", "-bios", "none", "-kernel", (build / "Firmware.elf").u8string(), "-display", "none", "-monitor", "none", "-serial", "file:" + log.generic_u8string()}, root, timeout, true, build / "qemu.log");
-		const auto output = fs::is_regular_file(log) ? readFile(log) : "";
-		std::cout << "\n--- Virtual UART ---\n" << output << std::endl;
-		const std::string expected = configuration.value("expectedOutput", "HelloWorld");
-		if (expected.empty() || output.find(expected) == std::string::npos || (code != 0 && code != 124)) { throw std::runtime_error("QEMU UART verification failed; inspect qemu-uart.log and process output"); }
-		std::cout << "UART verification passed. QEMU was stopped after the configured observation period." << std::endl;
-		return 0;
+		if (memory < 16 || memory > 2048) { throw std::runtime_error("Invalid QEMU memory size"); }
+		writeFile(build / "qemu.log", "");
+		// The emulator owns the run lifetime. Forward its console directly, without test assertions or a deadline.
+		return execute(tool("qemu", "qemu-system-riscv32"), {"-machine", "virt", "-cpu", "rv32", "-smp", "1", "-m", std::to_string(memory) + "M", "-bios", "none", "-kernel", (build / "Firmware.elf").u8string(), "-display", "none", "-monitor", "none", "-serial", "stdio"}, root, 0, false, build / "qemu.log", nullptr, true);
 	}
 };
 }

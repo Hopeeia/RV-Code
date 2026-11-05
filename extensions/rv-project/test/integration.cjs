@@ -110,6 +110,33 @@ exports.run = async () => {
 		await replace(cpp, cppText);
 		assert.ok(await cpp.save());
 		await waitFor(() => !vscode.languages.getDiagnostics(cpp.uri).some(diagnostic => diagnostic.source?.includes('clangd') && diagnostic.severity === vscode.DiagnosticSeverity.Error), 'C++ standard library and target headers parse without errors');
+		const echoSource = originalSource.replace('for (;;) { __asm__ __volatile__("wfi"); }', 'uart_putc(\'>\'); for (;;) { volatile unsigned char *uart = (volatile unsigned char *)0x10000000; if (uart[5] & 1) { uart_putc((char)uart[0]); } }');
+		assert.notEqual(echoSource, originalSource);
+		await replace(source, echoSource);
+		assert.ok(await source.save());
+		let simulation;
+		const started = vscode.tasks.onDidStartTask(event => {
+			if (event.execution.task.definition.type === 'rvcode' && event.execution.task.definition.action === 'run') { simulation = event.execution; }
+		});
+		try {
+			await vscode.commands.executeCommand('rvProject.run', uri);
+			const log = path.join(build, 'qemu.log');
+			await waitFor(() => fs.existsSync(log) && fs.readFileSync(log, 'utf8').includes('Done!') && fs.readFileSync(log, 'utf8').includes('>'), 'real QEMU streams UART including a prompt without a newline');
+			const terminal = vscode.window.terminals.find(terminal => terminal.name.includes('Run QEMU'));
+			assert.ok(terminal, 'QEMU task console is available');
+			terminal.sendText('Q', false);
+			await waitFor(() => fs.readFileSync(log, 'utf8').includes('>Q'), 'terminal input reaches the emulated UART');
+			await new Promise(resolve => setTimeout(resolve, 9000));
+			assert.ok(simulation && vscode.tasks.taskExecutions.includes(simulation), 'QEMU keeps running past the former test deadline');
+			assert.doesNotMatch(fs.readFileSync(log, 'utf8'), /verification passed|observation period/);
+		} finally {
+			started.dispose();
+			if (simulation) {
+				simulation.terminate();
+				await waitFor(() => !vscode.tasks.taskExecutions.includes(simulation), 'Stop ends the QEMU task');
+			}
+		}
+		console.log('Real QEMU passed: live UART, interactive input, persistent execution and explicit Stop.');
 		console.log('RV-Code integration passed: C/C++ completion, live and build Problems, build from a source editor, saved configuration and memory summary.');
 	} finally {
 		await replace(source, originalSource);
