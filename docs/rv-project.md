@@ -6,6 +6,8 @@
 
 工作工程位于 `E:/RISCV/ExampleProject/SampleProject`，仓库中的 `ExampleProject/SampleProject` 为对应的版本化示例。原始 `E:/RISCV/SampleProject` 未修改。示例延续原有时间戳输出功能，补齐 NS16550 发送就绪轮询、`gp`/BSS/静态构造初始化及匹配 128 MiB QEMU 内存的链接脚本。
 
+标准输出适配位于 `HAL/syscalls.c`，由 `_write` 将 newlib 的 stdout/stderr 转发到 UART。`User/init.c` 不再定义系统调用，可直接换成仅包含 `<stdio.h>`、`printf` 和无限循环的 `main()`；HAL 按工程源目录自动参与编译。
+
 ## 构建与启动
 
 先按仓库约定准备 Node（见 `.nvmrc`）、依赖和 Code - OSS 客户端输出。本机已有主程序及内置扩展的构建结果，本次只需构建新增项目模块；不需要重新编译整个编辑器。
@@ -66,13 +68,14 @@ npm run rv:start -- E:\RISCV\ExampleProject\SampleProject\SampleProject.rvprj
 | 构建日志与占用 | 仅诊断及占用摘要；完整 build.log、工具链 size 与增量构建占用报告 |
 | C/C++ 语言服务 | 内置 clangd 23.1.0；C/C++ 成员补全、定义跳转、实时诊断及修复后清除通过 |
 | Problems | 当前打开源文件的编译错误可见，成功重编译后清除；与实时语言诊断分别标识 |
-| 自动化检查 | 核心 6 项测试，另有 IDE 内真实补全、诊断和构建集成验证 |
+| printf HAL | 仅包含 stdio/main 的用户应用编译通过，真实 QEMU UART 输出 `Hello RISC-V World! (Running on RV32IMAC)` 后持续运行 |
+| 自动化检查 | 核心 7 项测试，另有 IDE 内真实补全、诊断和构建集成验证 |
 
 分析器使用本机已有的可执行文件，没有复制或捆绑微软 C/C++ 扩展。换机器须指定独立安装的 clang-tidy 和工具链路径。CMake、Ninja、GNU Make 和 QEMU 当前放在本仓库 `.build/rv-tools`，样例配置记录本机路径；其二进制不提交 Git，来源和摘要见 `rv-tools.lock.json`，正式发行包集成仍需完成。
 
 已观察到该 Windows xPack binutils 在包含中文的工程目录下存在输出路径编码问题；当前工作示例采用 ASCII 目录，可含空格；C++ 核心读取中文 `.rvprj` 文件名已测试。此限制不能标记为完整 Unicode 构建支持。
 
-Newlib nosys 链接会提示部分非 UART 系统调用未实现，示例实现了 `_write`；这不是完整 OS/syscall 适配。示例 ELF 还含 RWX LOAD 段，仅用于当前裸机虚拟板验证。
+Newlib nosys 链接会提示部分非 UART 系统调用未实现，HAL 实现了标准输出的 `_write`；这不是完整 OS/syscall 适配。示例 ELF 还含 RWX LOAD 段，仅用于当前裸机虚拟板验证。
 
 ## 重跑验证
 

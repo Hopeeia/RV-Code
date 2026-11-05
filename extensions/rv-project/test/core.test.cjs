@@ -5,7 +5,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const { test, after } = require('node:test');
 
 const root = path.resolve(__dirname, '../../..');
@@ -92,5 +92,35 @@ test('C++ compilation and analysis use the selected cross-toolchain standard lib
 	if (base.tools?.clangTidy && fs.existsSync(base.tools.clangTidy)) {
 		result = execute('analyze');
 		assert.equal(result.status, 0, result.stdout + result.stderr);
+	}
+});
+
+test('HAL supplies printf for an application with only stdio and main', async context => {
+	if (!base.tools?.qemu || !fs.existsSync(base.tools.qemu)) { context.skip('No configured QEMU executable'); return; }
+	const source = path.join(directory, 'User/init.c');
+	const original = fs.readFileSync(source, 'utf8');
+	let emulator;
+	try {
+		fs.writeFileSync(source, '#include <stdio.h>\nint main(void) { printf("Hello RISC-V World! (Running on RV32IMAC)\\n"); while (1) { } return 0; }\n');
+		const result = execute('build');
+		assert.equal(result.status, 0, result.stdout + result.stderr);
+		const build = path.join(directory, base.build.directory);
+		const log = path.join(build, 'hal-printf-uart.log');
+		emulator = spawn(base.tools.qemu, ['-machine', 'virt', '-cpu', 'rv32', '-smp', '1', '-m', '128M', '-bios', 'none', '-kernel', path.join(build, 'Firmware.elf'), '-display', 'none', '-monitor', 'none', '-serial', `file:${log}`], { stdio: 'ignore', windowsHide: true });
+		let launchError;
+		emulator.on('error', error => { launchError = error; });
+		const deadline = Date.now() + 10000;
+		while (Date.now() < deadline && !launchError && emulator.exitCode === null) {
+			if (fs.existsSync(log) && fs.readFileSync(log, 'utf8').includes('Hello RISC-V World! (Running on RV32IMAC)')) { break; }
+			await new Promise(resolve => setTimeout(resolve, 100));
+		}
+		assert.ifError(launchError);
+		assert.match(fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '', /Hello RISC-V World! \(Running on RV32IMAC\)\r?\n/);
+		assert.equal(emulator.exitCode, null, 'bare-metal application keeps running after printf');
+	} finally {
+		if (emulator && emulator.exitCode === null && !emulator.killed) {
+			await new Promise(resolve => { emulator.once('close', resolve); emulator.kill(); });
+		}
+		fs.writeFileSync(source, original);
 	}
 });

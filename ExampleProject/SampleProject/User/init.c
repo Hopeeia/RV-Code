@@ -2,13 +2,6 @@
 #include <stdio.h>
 #include "uart.h"
 
-/* Preserve the original SampleProject timestamp demo with an actual NS16550 UART backend. */
-int _write(int file, char *ptr, int length) {
-	(void)file;
-	for (int index = 0; index < length; ++index) { uart_putc(ptr[index]); }
-	return length;
-}
-
 static unsigned long long get_cycles(void) {
 	unsigned int high, low, again;
 	__asm__ __volatile__(

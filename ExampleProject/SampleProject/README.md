@@ -8,6 +8,8 @@ Build output shows warnings/errors and a toolchain `size` summary; the full outp
 
 The C++ core owns project validation, toolchain discovery, source/header collection, CMake generation, compilation, analysis and QEMU execution. `.rv-code/generated/CMakeLists.txt` is generated; edit `.rvprj` instead. Relative paths resolve against the project file, not the active workspace or shell directory.
 
+`HAL/syscalls.c` routes newlib `printf`/`puts` output to the UART through `_write`. Application code in `User/init.c` only needs `<stdio.h>` and `main()`; it must not define another `_write`. Replacing the demo with `printf("Hello RISC-V World! (Running on RV32IMAC)\n");` followed by an infinite loop works with the existing startup and linker script. This HAL targets QEMU `virt`, not a physical MCU.
+
 `rv32imac_zicsr`/`ilp32`, a 128 MiB RAM linker layout and NS16550 UART at `0x10000000` are used. ELF is loaded directly into RAM; BIN/HEX are conversion outputs, not flash-usage measurements. QEMU runs until it exits or you click **Stop**. There is no test deadline or expected-output assertion. This demo prints `HelloWorld`, five timestamps and `Done!`, then waits indefinitely. Output is also saved in `Build/Debug/qemu.log`. This does not validate J-Link/OpenOCD or a physical serial port.
 
 The JSON editor provides the complete schema (including C/C++ standards and QEMU settings). File exclusion entries are literal relative file/directory paths, not globs. Build products and generated build scripts are excluded from Git.
