@@ -1,0 +1,70 @@
+{
+	"registrations": [
+		{
+			"component": {
+				"type": "git",
+				"git": {
+					"name": "zhuanhao-wu/vscode-riscv-support",
+					"repositoryUrl": "https://github.com/zhuanhao-wu/vscode-riscv-support",
+					"commitHash": "9756c8c0667b60772d92f7ed2dcc237c4b85ba0a"
+				}
+			},
+			"license": "MIT",
+			"version": "0.0.8",
+			"description": "Syntax resources from RISC-V Support; see third_party for original license."
+		},
+		{
+			"component": {
+				"type": "git",
+				"git": {
+					"name": "TheNetAdmin/vscode-linkerscript",
+					"repositoryUrl": "https://github.com/TheNetAdmin/vscode-linkerscript",
+					"commitHash": "ccf01e092f4eabd99c1a734596b70e048382162a"
+				}
+			},
+			"license": "MIT",
+			"version": "1.0.4",
+			"description": "Syntax resources from LinkerScript; see third_party for original license."
+		},
+		{
+			"component": {
+				"type": "git",
+				"git": {
+					"name": "trond-snekvik/vscode-gnu-map",
+					"repositoryUrl": "https://github.com/trond-snekvik/vscode-gnu-map",
+					"commitHash": "098f7ac5e305e7fc4aadf51c5dc3eeff2f39d6de"
+				}
+			},
+			"license": "MIT",
+			"version": "1.1.0",
+			"description": "Syntax resources from GNU Linker Map files; see third_party for original license."
+		},
+		{
+			"component": {
+				"type": "git",
+				"git": {
+					"name": "twxs/vs.language.cmake",
+					"repositoryUrl": "https://github.com/twxs/vs.language.cmake",
+					"commitHash": "8602a1399af2144d72fd25dd6ebb884a6cb62aa6"
+				}
+			},
+			"license": "MIT",
+			"version": "0.0.17",
+			"description": "Syntax resources from CMake; see third_party for original license."
+		},
+		{
+			"component": {
+				"type": "git",
+				"git": {
+					"name": "melak47/vscode-ninja-syntax",
+					"repositoryUrl": "https://github.com/melak47/vscode-ninja-syntax",
+					"commitHash": "1bed6b3ebc7ac45c8cbea0667dd22cc7a5478bf9"
+				}
+			},
+			"license": "MIT",
+			"version": "1.0.0",
+			"description": "Syntax resources from ninja syntax; see third_party for original license."
+		}
+	],
+	"version": 1
+}

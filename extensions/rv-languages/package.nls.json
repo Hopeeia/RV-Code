@@ -1,0 +1,4 @@
+{
+	"displayName": "RV-Code Embedded Languages",
+	"description": "Built-in RISC-V assembly, GNU linker script/map, CMake and Ninja syntax highlighting from existing open-source extensions."
+}

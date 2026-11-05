@@ -5,9 +5,14 @@
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const languagesOnly = process.argv.includes('--languages');
+if (languagesOnly) {
+	const compilation = spawnSync(process.execPath, [path.join(root, 'node_modules/typescript/bin/tsc6'), '-p', path.join(root, 'extensions/rv-languages/test')], { cwd: root, stdio: 'inherit', shell: false });
+	if (compilation.status !== 0) { throw compilation.error || new Error('Language integration tests did not compile.'); }
+}
 const fixture = path.join(root, '.build/rv-integration-project');
 if (!process.env.RVCODE_TEST_PROJECT) {
 	fs.mkdirSync(fixture, { recursive: true });
@@ -19,7 +24,9 @@ fs.mkdirSync(profile, { recursive: true });
 fs.mkdirSync(path.join(profile, 'User'), { recursive: true });
 fs.writeFileSync(path.join(profile, 'User/settings.json'), JSON.stringify({ 'chat.disableAIFeatures': true, 'files.autoSave': 'off', 'workbench.startupEditor': 'none', 'terminal.integrated.enablePersistentSessions': false }));
 const executable = process.env.RVCODE_EXECUTABLE || path.join(root, '.build/electron', process.platform === 'win32' ? 'Code - OSS.exe' : 'code-oss');
-const child = spawn(executable, [root, path.dirname(project), '--user-data-dir', profile, '--extensions-dir', path.join(profile, 'extensions'), '--extensionDevelopmentPath', path.join(root, 'extensions/rv-project'), '--extensionTestsPath', path.join(root, 'extensions/rv-project/test/integration.cjs'), '--disable-workspace-trust', '--skip-welcome', '--skip-release-notes', '--disable-gpu', '--disable-extension=vscode.vscode-api-tests', '--disable-extension=vscode.vscode-colorize-tests', '--disable-extension=vscode.vscode-colorize-perf-tests'], {
+const testedExtension = languagesOnly ? 'rv-languages' : 'rv-project';
+const testEntry = languagesOnly ? 'test/out/integration.js' : 'test/integration.cjs';
+const child = spawn(executable, [root, path.dirname(project), '--user-data-dir', profile, '--extensions-dir', path.join(profile, 'extensions'), '--extensionDevelopmentPath', path.join(root, `extensions/${testedExtension}`), '--extensionTestsPath', path.join(root, `extensions/${testedExtension}/${testEntry}`), '--disable-workspace-trust', '--skip-welcome', '--skip-release-notes', '--disable-gpu', '--disable-extension=vscode.vscode-api-tests', '--disable-extension=vscode.vscode-colorize-tests', '--disable-extension=vscode.vscode-colorize-perf-tests'], {
 	cwd: root, stdio: 'inherit', shell: false, windowsHide: true,
 	env: { ...process.env, RVCODE_TEST_PROJECT: project, VSCODE_DEV: '1', NODE_ENV: 'development' }
 });

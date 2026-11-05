@@ -1,0 +1,38 @@
+{
+	"name": "rv-languages",
+	"displayName": "%displayName%",
+	"description": "%description%",
+	"publisher": "rvcode",
+	"version": "0.1.0",
+	"license": "MIT",
+	"engines": { "vscode": "^1.145.0" },
+	"categories": ["Programming Languages", "Snippets"],
+	"capabilities": { "virtualWorkspaces": true, "untrustedWorkspaces": { "supported": true } },
+	"scripts": {
+		"test": "node ../../scripts/test-rv-project-integration.mjs --languages",
+		"restore-grammars": "node build/restore-grammars.mjs"
+	},
+	"contributes": {
+		"languages": [
+			{ "id": "riscv", "aliases": ["RISC-V Assembly", "riscv"], "extensions": [".S", ".s", ".asm", ".riscv", ".inc"], "configuration": "./riscv-language-configuration.json" },
+			{ "id": "linkerscript", "aliases": ["GNU Linker Script", "LinkerScript"], "extensions": [".ld", ".lds", ".dld", ".x", ".ld.S", ".lds.S", ".ld.in", ".lds.in"], "configuration": "./third_party/linkerscript/config/language-configuration.json" },
+			{ "id": "mapfile", "aliases": ["GNU Linker Map", "mapfile"], "extensions": [".map"], "configuration": "./third_party/mapfile/syntax/mapfile.json" },
+			{ "id": "cmake", "aliases": ["CMake"], "extensions": [".cmake", ".cmake.in"], "filenames": ["CMakeLists.txt"], "configuration": "./cmake-language-configuration.json" },
+			{ "id": "cmake-cache", "aliases": ["CMake Cache"], "filenames": ["CMakeCache.txt"] },
+			{ "id": "ninja", "aliases": ["Ninja"], "extensions": [".ninja"], "configuration": "./third_party/ninja/language-configuration.json" }
+		],
+		"grammars": [
+			{ "language": "riscv", "scopeName": "source.riscv", "path": "./third_party/riscv/syntaxes/riscv.tmLanguage" },
+			{ "language": "linkerscript", "scopeName": "source.ld", "path": "./third_party/linkerscript/syntaxes/linkerscript.json" },
+			{ "language": "mapfile", "scopeName": "source.mapfile", "path": "./third_party/mapfile/syntax/mapfile.tmLanguage.json" },
+			{ "language": "cmake", "scopeName": "source.cmake", "path": "./third_party/cmake/syntaxes/CMake.tmLanguage" },
+			{ "language": "cmake-cache", "scopeName": "source.cmakecache", "path": "./third_party/cmake/syntaxes/CMakeCache.tmLanguage" },
+			{ "language": "ninja", "scopeName": "source.ninja", "path": "./third_party/ninja/syntaxes/ninja.tmLanguage" }
+		],
+		"snippets": [{ "language": "riscv", "path": "./third_party/riscv/snippets/snippets.json" }],
+		"configurationDefaults": {
+			"[riscv]": { "editor.insertSpaces": false },
+			"[mapfile]": { "editor.wordWrap": "off" }
+		}
+	}
+}

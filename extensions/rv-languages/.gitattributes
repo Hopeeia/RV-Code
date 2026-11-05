@@ -1,0 +1,2 @@
+# Preserve upstream syntax resources, including their existing trailing whitespace.
+third_party/** whitespace=-blank-at-eol

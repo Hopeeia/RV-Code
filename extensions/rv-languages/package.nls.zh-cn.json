@@ -1,0 +1,4 @@
+{
+	"displayName": "RV-Code 嵌入式语言支持",
+	"description": "复用现有开源扩展，内置 RISC-V 汇编、GNU 链接脚本/Map、CMake 和 Ninja 语法高亮。"
+}

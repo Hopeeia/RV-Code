@@ -1,0 +1,129 @@
+{
+	"extensions": [
+		{
+			"name": "RISC-V Support",
+			"version": "0.0.8",
+			"repository": "zhuanhao-wu/vscode-riscv-support",
+			"commit": "9756c8c0667b60772d92f7ed2dcc237c4b85ba0a",
+			"license": "MIT",
+			"files": [
+				{
+					"source": "LICENSE",
+					"path": "third_party/riscv/LICENSE",
+					"sha256": "5dbcc2d249b246933ba335680f64edd2a05ad173785edf7b76b7051031e718b1"
+				},
+				{
+					"source": "language-configuration.json",
+					"path": "third_party/riscv/language-configuration.json",
+					"sha256": "82635a56ac21c02255e79a2759ebb8e1d0bd19168e37ba27f5d415851273e847"
+				},
+				{
+					"source": "syntaxes/riscv.tmLanguage",
+					"path": "third_party/riscv/syntaxes/riscv.tmLanguage",
+					"sha256": "d4418cd04d8398c9fccb7058537b84b6cec1e3ef10338141307a755e37269824"
+				},
+				{
+					"source": "snippets/snippets.json",
+					"path": "third_party/riscv/snippets/snippets.json",
+					"sha256": "82a3cedcd804db6f15c5fa85b9f3cfa5019d4f6371a4bbac383870578f363236"
+				}
+			]
+		},
+		{
+			"name": "LinkerScript",
+			"version": "1.0.4",
+			"repository": "TheNetAdmin/vscode-linkerscript",
+			"commit": "ccf01e092f4eabd99c1a734596b70e048382162a",
+			"license": "MIT",
+			"files": [
+				{
+					"source": "LICENSE",
+					"path": "third_party/linkerscript/LICENSE",
+					"sha256": "ccf1f2deb4176d996db26566ac5ba9a8d573673fed013726aed4348e915dfe38"
+				},
+				{
+					"source": "config/language-configuration.json",
+					"path": "third_party/linkerscript/config/language-configuration.json",
+					"sha256": "cdb6d55a88a5e95bc73011480c4e5416339683c29614cb1655fdd3aac521ccdc"
+				},
+				{
+					"source": "syntaxes/linkerscript.json",
+					"path": "third_party/linkerscript/syntaxes/linkerscript.json",
+					"sha256": "21418f97ffd1d855c77fe194b2ba70c0e7fbc43eb7d8edd6f900863978d2525d"
+				}
+			]
+		},
+		{
+			"name": "GNU Linker Map files",
+			"version": "1.1.0",
+			"repository": "trond-snekvik/vscode-gnu-map",
+			"commit": "098f7ac5e305e7fc4aadf51c5dc3eeff2f39d6de",
+			"license": "MIT",
+			"files": [
+				{
+					"source": "LICENSE",
+					"path": "third_party/mapfile/LICENSE",
+					"sha256": "57feb38ec69da703869844ecba6022efd9d77c23587abfe549a5d36d89a57341"
+				},
+				{
+					"source": "syntax/mapfile.json",
+					"path": "third_party/mapfile/syntax/mapfile.json",
+					"sha256": "061621cffcf5c125f74197508087de8104a155f0271a42f806fb4238c29afcdb"
+				},
+				{
+					"source": "syntax/mapfile.tmLanguage.json",
+					"path": "third_party/mapfile/syntax/mapfile.tmLanguage.json",
+					"sha256": "39bf3563cf436540de6d02dd83a7fe39e7b9079fe159d82269da4269b789bb1d"
+				}
+			]
+		},
+		{
+			"name": "CMake",
+			"version": "0.0.17",
+			"repository": "twxs/vs.language.cmake",
+			"commit": "8602a1399af2144d72fd25dd6ebb884a6cb62aa6",
+			"license": "MIT",
+			"files": [
+				{
+					"source": "LICENSE",
+					"path": "third_party/cmake/LICENSE",
+					"sha256": "2bae6f435622ef7d25bfe3c96a0f35672d761b816e0a64408623ebb2cbbcfd9f"
+				},
+				{
+					"source": "syntaxes/CMake.tmLanguage",
+					"path": "third_party/cmake/syntaxes/CMake.tmLanguage",
+					"sha256": "b772ccd9ac63d3e9c0a691783f550ff9e6409e720271e249cab7f14ec87bb8f3"
+				},
+				{
+					"source": "syntaxes/CMakeCache.tmLanguage",
+					"path": "third_party/cmake/syntaxes/CMakeCache.tmLanguage",
+					"sha256": "9562431111a94714df675cc052a7ddc35d8a995e2c567c5148c182ac77c3c2dd"
+				}
+			]
+		},
+		{
+			"name": "ninja syntax",
+			"version": "1.0.0",
+			"repository": "melak47/vscode-ninja-syntax",
+			"commit": "1bed6b3ebc7ac45c8cbea0667dd22cc7a5478bf9",
+			"license": "MIT",
+			"files": [
+				{
+					"source": "LICENSE.md",
+					"path": "third_party/ninja/LICENSE.md",
+					"sha256": "e3bfdf7d6efd2ff01c2e09c91c2ddbe02bbc306c1636f9bf6ffa8e53de349a1d"
+				},
+				{
+					"source": "language-configuration.json",
+					"path": "third_party/ninja/language-configuration.json",
+					"sha256": "82635a56ac21c02255e79a2759ebb8e1d0bd19168e37ba27f5d415851273e847"
+				},
+				{
+					"source": "syntaxes/ninja.tmLanguage",
+					"path": "third_party/ninja/syntaxes/ninja.tmLanguage",
+					"sha256": "cfda494bc2419fbea0f70d0ca533a4ffe48128e58fe9b756ba36e706e58bfb21"
+				}
+			]
+		}
+	]
+}

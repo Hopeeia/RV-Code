@@ -13,6 +13,7 @@
 	"rv:build": "node scripts/build-rv-project.mjs",
 	"rv:test": "node --test extensions/rv-project/test/*.test.cjs",
 	"rv:test-integration": "node scripts/test-rv-project-integration.mjs",
+	"rv:test-languages": "node scripts/test-rv-project-integration.mjs --languages",
 	"rv:start": "node scripts/start-rv-code.mjs",
 	"rv:setup-language": "node scripts/setup-rv-language.mjs",
     "test": "node -e \"console.error('Run a test script from the scripts folder, for example: ./scripts/test.sh --run <file>.'); process.exit(1)\"",

@@ -41,6 +41,8 @@ npm run rv:start -- E:\RISCV\ExampleProject\SampleProject\SampleProject.rvprj
 
 所选 xPack 的 `riscv-none-elf` 三元组不包含位宽。C++ 核心从真实构建数据库生成 `build/language/compile_commands.json` 适配副本，加入显式 RV32 Clang 目标，并用所选 GCC/G++、相同 ISA/ABI 查询目标系统头文件与 C++ 标准库目录。实际 GCC 构建数据库保持不变，避免传入 GCC 不支持的 Clang 参数；不回退到宿主机标准库。语言服务状态和错误可在 C/C++ 文件的语言状态及 `RV-Code C/C++` 输出通道查看。
 
+`extensions/rv-languages` 复用现成开源插件的语法资源，内置 RISC-V 汇编（`.S` / `.s` / `.asm` / `.riscv` / `.inc`）、GNU 链接脚本（`.ld` / `.lds` 等及模板后缀）、GNU `.map`、CMake / CMakeCache 和 Ninja 高亮。无需手动安装插件，无 `.rvprj` 的工作区也可自动识别，颜色跟随当前主题。Makefile、C/C++、JSON、XML、YAML 等由 Code OSS 原有内置模块提供。插件来源、版本与许可证见 [语言支持说明](../extensions/rv-languages/README.md)；本次复用语法、语言配置和汇编片段，未引入上游插件的构建命令或 Map 大纲逻辑。
+
 路径相对于 `.rvprj` 所在目录解析；工具也可使用绝对可执行路径或 PATH 中的名称。`tools.make` 为 GNU Make 程序，Windows 选择 `MinGW Makefiles`；默认使用 `Ninja`。文件排除配置是文件/目录路径，不是 glob；它改变实际编译单元，不阻止源码继续 `#include` 某个头文件。
 
 ## 产物与配置一致性
@@ -67,6 +69,7 @@ npm run rv:start -- E:\RISCV\ExampleProject\SampleProject\SampleProject.rvprj
 | 图形表单 | 设置 GNU Make 路径、保存并回读文件；工程操作已移至底栏 |
 | 构建日志与占用 | 仅诊断及占用摘要；完整 build.log、工具链 size 与增量构建占用报告 |
 | C/C++ 语言服务 | 内置 clangd 23.1.0；C/C++ 成员补全、定义跳转、实时诊断及修复后清除通过 |
+| 其他工程文件高亮 | 6 种语法、19 种文件识别及主题颜色集成测试通过；startup.S、link.ld、实际 Firmware.map 已做界面检查；打包资源与上游固定提交校验通过 |
 | Problems | 当前打开源文件的编译错误可见，成功重编译后清除；与实时语言诊断分别标识 |
 | printf HAL | 仅包含 stdio/main 的用户应用编译通过，真实 QEMU UART 输出 `Hello RISC-V World! (Running on RV32IMAC)` 后持续运行 |
 | 自动化检查 | 核心 7 项测试，另有 IDE 内真实补全、诊断和构建集成验证 |
@@ -82,6 +85,7 @@ Newlib nosys 链接会提示部分非 UART 系统调用未实现，HAL 实现了
 ```powershell
 npm run rv:test
 npm run rv:test-integration
+npm run rv:test-languages
 ```
 
 核心测试依赖当前示例配置里的真实工具链；缺少可选分析器时不会执行分析场景。IDE 集成测试默认在 `.build/rv-integration-project` 创建工作副本和测试文件，使用隔离的测试配置，不修改用户的工作示例。当前验收不代表 Git、图形化调试、SVD、物理串口或 P02 已完成。
