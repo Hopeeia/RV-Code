@@ -83,8 +83,16 @@ exports.run = async () => {
 		assert.ok(await source.save());
 		assert.notEqual(await buildFromActiveEditor(sample), 0, 'build errors are reported from a C editor');
 		await waitFor(() => vscode.languages.getDiagnostics(source.uri).some(diagnostic => diagnostic.source === 'RV-Code Build' && diagnostic.message.includes('RV_CODE_BUILD_DIAGNOSTIC')), 'compiler error in Problems for an open C editor');
+		await replace(source, originalSource + '\nvoid diagnostic_probe(void) { int value = ; }\n');
+		await waitFor(() => !vscode.languages.getDiagnostics(source.uri).some(diagnostic => diagnostic.source === 'RV-Code Build'), 'stale build problems clear on edit without saving or rebuilding');
+		await waitFor(() => vscode.languages.getDiagnostics(source.uri).some(diagnostic => diagnostic.source?.includes('clangd') && diagnostic.severity === vscode.DiagnosticSeverity.Error), 'live diagnostics still report the current invalid code');
+		await replace(source, originalSource + '\n#error RV_CODE_BUILD_DIAGNOSTIC_AGAIN\n');
+		assert.ok(await source.save());
+		assert.notEqual(await buildFromActiveEditor(sample), 0);
+		await waitFor(() => vscode.languages.getDiagnostics(source.uri).some(diagnostic => diagnostic.source === 'RV-Code Build' && diagnostic.message.includes('RV_CODE_BUILD_DIAGNOSTIC_AGAIN')), 'subsequent failed builds publish new compiler problems');
 		await replace(source, originalSource);
 		assert.ok(await source.save());
+		await waitFor(() => !vscode.languages.getDiagnostics(source.uri).some(diagnostic => diagnostic.source === 'RV-Code Build' || (diagnostic.source?.includes('clangd') && diagnostic.severity === vscode.DiagnosticSeverity.Error)), 'fixed source clears build and live errors before rebuilding');
 		assert.equal(await buildFromActiveEditor(sample), 0, 'build from a C editor succeeds after correcting the error');
 		await waitFor(() => !vscode.languages.getDiagnostics(source.uri).some(diagnostic => diagnostic.source === 'RV-Code Build' && diagnostic.severity === vscode.DiagnosticSeverity.Error), 'build problems cleared on successful rebuild');
 		const build = path.resolve(path.dirname(sample), project.build.directory);

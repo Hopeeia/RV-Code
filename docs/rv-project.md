@@ -35,7 +35,7 @@ npm run rv:start -- E:\RISCV\ExampleProject\SampleProject\SampleProject.rvprj
 
 所有操作先保存已有文件；同一工程已有运行任务时拒绝重复启动，底栏显示忙碌状态和 `Stop`。底栏或终端可终止任务；Windows 核心使用 Job Object 回收由其启动的子进程。未受信任的工作区不能运行工具。
 
-打开 `.rvprj` 工程后自动准备语言服务所需的数据库，不要求先成功编译固件。内置 clangd 提供 C/C++ 语义补全、成员补全、参数提示、悬停、定义/引用、重命名、格式化和实时语法/语义诊断；其诊断在 Problems 中标记为 `RV-Code C/C++ (clangd)`，与 `RV-Code Build` 编译诊断区分。修正代码后实时诊断更新，重新构建后清理旧的编译错误。
+打开 `.rvprj` 工程后自动准备语言服务所需的数据库，不要求先成功编译固件。内置 clangd 提供 C/C++ 语义补全、成员补全、参数提示、悬停、定义/引用、重命名、格式化和实时语法/语义诊断；其诊断在 Problems 中标记为 `RV-Code C/C++ (clangd)`，与 `RV-Code Build` 编译诊断区分。修改文件内容时，立即清除该文件基于旧内容产生的编译诊断，无需保存或重新构建；clangd 继续实时检查当前内容，下一次构建重新报告编译诊断。
 
 所选 xPack 的 `riscv-none-elf` 三元组不包含位宽。C++ 核心从真实构建数据库生成 `build/language/compile_commands.json` 适配副本，加入显式 RV32 Clang 目标，并用所选 GCC/G++、相同 ISA/ABI 查询目标系统头文件与 C++ 标准库目录。实际 GCC 构建数据库保持不变，避免传入 GCC 不支持的 Clang 参数；不回退到宿主机标准库。语言服务状态和错误可在 C/C++ 文件的语言状态及 `RV-Code C/C++` 输出通道查看。
 

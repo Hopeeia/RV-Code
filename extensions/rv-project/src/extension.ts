@@ -46,6 +46,14 @@ export function activate(context: vscode.ExtensionContext): void {
 	const getCore = () => vscode.workspace.getConfiguration('rvcode').get<string>('corePath') || context.asAbsolutePath(path.join('bin', process.platform === 'win32' ? 'rv-project.exe' : 'rv-project'));
 	const languageService = new CppLanguageService(context, getCore);
 	context.subscriptions.push(languageService);
+	// Share our task matcher's owner so edits invalidate only this module's stale build markers.
+	const buildDiagnostics = vscode.languages.createDiagnosticCollection('rvcode-build');
+	context.subscriptions.push(buildDiagnostics);
+	context.subscriptions.push(vscode.workspace.onDidChangeTextDocument(event => {
+		if (event.contentChanges.length && vscode.languages.getDiagnostics(event.document.uri).some(diagnostic => diagnostic.source === 'RV-Code Build')) {
+			buildDiagnostics.delete(event.document.uri);
+		}
+	}));
 	let projects: vscode.Uri[] = [];
 	let currentProject: vscode.Uri | undefined;
 	const projectItem = vscode.window.createStatusBarItem('rvcode.project', vscode.StatusBarAlignment.Left, 120);
