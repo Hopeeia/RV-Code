@@ -265,6 +265,11 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 			quickPickTop = top;
 		}
 
+		if (targetWindow === mainWindow && this.isVisible(Parts.RV_PROJECT_TOOLBAR_PART)) {
+			top += this.rvProjectToolbarPartView.maximumHeight;
+			quickPickTop = top;
+		}
+
 		const isCommandCenterVisible = titlebarVisible && this.configurationService.getValue<boolean>(LayoutSettings.COMMAND_CENTER) !== false;
 		if (isCommandCenterVisible) {
 			// If the command center is visible then the quickinput
@@ -284,6 +289,7 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 
 	private titleBarPartView!: ISerializableView;
 	private bannerPartView!: ISerializableView;
+	private rvProjectToolbarPartView!: ISerializableView;
 	private activityBarPartView!: ISerializableView;
 	private sideBarPartView!: ISerializableView;
 	private panelPartView!: ISerializableView;
@@ -1386,6 +1392,8 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 				return !this.stateModel.getRuntimeValue(LayoutStateKeys.EDITOR_HIDDEN);
 			case Parts.BANNER_PART:
 				return this.initialized ? this.workbenchGrid.isViewVisible(this.bannerPartView) : false;
+			case Parts.RV_PROJECT_TOOLBAR_PART:
+				return this.initialized && this.workbenchGrid.isViewVisible(this.rvProjectToolbarPartView);
 			default:
 				return false; // any other part cannot be hidden
 		}
@@ -1428,6 +1436,7 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 
 			const takenHeight =
 				(this.isVisible(Parts.TITLEBAR_PART, targetWindow) ? this.titleBarPartView.minimumHeight : 0) +
+				(this.isVisible(Parts.RV_PROJECT_TOOLBAR_PART) ? this.rvProjectToolbarPartView.minimumHeight : 0) +
 				(this.isVisible(Parts.STATUSBAR_PART, targetWindow) ? this.statusBarPartView.minimumHeight : 0) +
 				(this.isVisible(Parts.PANEL_PART) && isPanelHorizontal ? this.panelPartView.minimumHeight : 0);
 
@@ -1644,6 +1653,7 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 	protected createWorkbenchLayout(): void {
 		const titleBar = this.getPart(Parts.TITLEBAR_PART);
 		const bannerPart = this.getPart(Parts.BANNER_PART);
+		const rvProjectToolbar = this.getPart(Parts.RV_PROJECT_TOOLBAR_PART);
 		const editorPart = this.getPart(Parts.EDITOR_PART);
 		const activityBar = this.getPart(Parts.ACTIVITYBAR_PART);
 		const panelPart = this.getPart(Parts.PANEL_PART);
@@ -1654,6 +1664,7 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 		// View references for all parts
 		this.titleBarPartView = titleBar;
 		this.bannerPartView = bannerPart;
+		this.rvProjectToolbarPartView = rvProjectToolbar;
 		this.sideBarPartView = sideBar;
 		this.activityBarPartView = activityBar;
 		this.editorPartView = editorPart;
@@ -1664,6 +1675,7 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 		const viewMap: Record<string, ISerializableView> = {
 			[Parts.ACTIVITYBAR_PART]: this.activityBarPartView,
 			[Parts.BANNER_PART]: this.bannerPartView,
+			[Parts.RV_PROJECT_TOOLBAR_PART]: this.rvProjectToolbarPartView,
 			[Parts.TITLEBAR_PART]: this.titleBarPartView,
 			[Parts.EDITOR_PART]: this.editorPartView,
 			[Parts.PANEL_PART]: this.panelPartView,
@@ -1684,7 +1696,7 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 		this.workbenchGrid = workbenchGrid;
 		this.workbenchGrid.edgeSnapping = this.state.runtime.mainWindowFullscreen;
 
-		for (const part of [titleBar, editorPart, activityBar, panelPart, sideBar, statusBar, auxiliaryBarPart, bannerPart]) {
+		for (const part of [titleBar, editorPart, activityBar, panelPart, sideBar, statusBar, auxiliaryBarPart, bannerPart, rvProjectToolbar]) {
 			this._register(part.onDidVisibilityChange(visible => {
 				if (!this.inMaximizedAuxiliaryBarTransition) {
 
@@ -1710,10 +1722,9 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 			}));
 		}
 
-		// The floating cards abut the top window edge only while neither of the two grid rows
-		// above the middle section is showing, so track both rather than the title bar alone.
+		// The floating cards abut the top window edge when every row above them is hidden.
 		this._register(this.onDidChangePartVisibility(({ partId }) => {
-			if (partId === Parts.TITLEBAR_PART || partId === Parts.BANNER_PART) {
+			if (partId === Parts.TITLEBAR_PART || partId === Parts.BANNER_PART || partId === Parts.RV_PROJECT_TOOLBAR_PART) {
 				this.updateTopWindowEdgeClass();
 			}
 		}));
@@ -2338,6 +2349,8 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 				return this.setEditorHidden(hidden);
 			case Parts.BANNER_PART:
 				return this.setBannerHidden(hidden);
+			case Parts.RV_PROJECT_TOOLBAR_PART:
+				return this.workbenchGrid.setViewVisible(this.rvProjectToolbarPartView, !hidden);
 			case Parts.AUXILIARYBAR_PART:
 				return this.setAuxiliaryBarHidden(hidden);
 			case Parts.PANEL_PART:
@@ -2546,11 +2559,13 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 	}
 
 	private onDidChangeWCO(): void {
-		const bannerFirst = this.workbenchGrid.getNeighborViews(this.titleBarPartView, Direction.Up, false).length > 0;
+		const firstRow = this.workbenchGrid.getViews().children[0];
+		const bannerFirst = 'view' in firstRow && firstRow.view === this.bannerPartView;
 		const shouldBannerBeFirst = this.shouldShowBannerFirst();
 
 		if (bannerFirst !== shouldBannerBeFirst) {
-			this.workbenchGrid.moveView(this.bannerPartView, Sizing.Distribute, this.titleBarPartView, shouldBannerBeFirst ? Direction.Up : Direction.Down);
+			// Keep the title bar and project toolbar adjacent when moving the banner.
+			this.workbenchGrid.moveViewTo(this.bannerPartView, [shouldBannerBeFirst ? 0 : 2]);
 		}
 
 		this.workbenchGrid.setViewVisible(this.titleBarPartView, shouldShowCustomTitleBar(this.configurationService, mainWindow, this.state.runtime.menuBar.toggled));
@@ -2679,20 +2694,27 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 		const activityBarWidth = this.activityBarPartView.minimumWidth;
 		const middleSectionHeight = height - titleBarHeight - statusBarHeight;
 
-		const titleAndBanner: ISerializedNode[] = [
-			{
-				type: 'leaf',
-				data: { type: Parts.TITLEBAR_PART },
-				size: titleBarHeight,
-				visible: this.isVisible(Parts.TITLEBAR_PART, mainWindow)
-			},
-			{
-				type: 'leaf',
-				data: { type: Parts.BANNER_PART },
-				size: bannerHeight,
-				visible: false
-			}
-		];
+		const titleBarNode: ISerializedLeafNode = {
+			type: 'leaf',
+			data: { type: Parts.TITLEBAR_PART },
+			size: titleBarHeight,
+			visible: this.isVisible(Parts.TITLEBAR_PART, mainWindow)
+		};
+		const toolbarNode: ISerializedLeafNode = {
+			type: 'leaf',
+			data: { type: Parts.RV_PROJECT_TOOLBAR_PART },
+			size: this.rvProjectToolbarPartView.minimumHeight,
+			visible: false
+		};
+		const bannerNode: ISerializedLeafNode = {
+			type: 'leaf',
+			data: { type: Parts.BANNER_PART },
+			size: bannerHeight,
+			visible: false
+		};
+		const topRows = this.shouldShowBannerFirst()
+			? [bannerNode, titleBarNode, toolbarNode]
+			: [titleBarNode, toolbarNode, bannerNode];
 
 		const activityBarNode: ISerializedLeafNode = {
 			type: 'leaf',
@@ -2742,7 +2764,7 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 				type: 'branch',
 				size: width,
 				data: [
-					...(this.shouldShowBannerFirst() ? titleAndBanner.reverse() : titleAndBanner),
+					...topRows,
 					{
 						type: 'branch',
 						data: middleSection,

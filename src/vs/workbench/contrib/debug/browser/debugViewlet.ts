@@ -9,7 +9,7 @@ import { DisposableStore, dispose, IDisposable } from '../../../../base/common/l
 import './media/debugViewlet.css';
 import * as nls from '../../../../nls.js';
 import { createActionViewItem } from '../../../../platform/actions/browser/menuEntryActionViewItem.js';
-import { Action2, MenuId, MenuItemAction, MenuRegistry, registerAction2 } from '../../../../platform/actions/common/actions.js';
+import { Action2, MenuItemAction, registerAction2 } from '../../../../platform/actions/common/actions.js';
 import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
 import { ContextKeyExpr, IContextKeyService } from '../../../../platform/contextkey/common/contextkey.js';
 import { IContextMenuService, IContextViewService } from '../../../../platform/contextview/browser/contextView.js';
@@ -22,15 +22,14 @@ import { IThemeService } from '../../../../platform/theme/common/themeService.js
 import { IWorkspaceContextService } from '../../../../platform/workspace/common/workspace.js';
 import { ViewPane } from '../../../browser/parts/views/viewPane.js';
 import { ViewPaneContainer, ViewsSubMenu } from '../../../browser/parts/views/viewPaneContainer.js';
-import { WorkbenchStateContext } from '../../../common/contextkeys.js';
 import { IViewDescriptorService } from '../../../common/views.js';
 import { IViewsService } from '../../../services/views/common/viewsService.js';
 import { FocusSessionActionViewItem, StartDebugActionViewItem } from './debugActionViewItems.js';
-import { DEBUG_CONFIGURE_COMMAND_ID, DEBUG_CONFIGURE_LABEL, DEBUG_START_COMMAND_ID, DEBUG_START_LABEL, DISCONNECT_ID, FOCUS_SESSION_ID, SELECT_AND_START_ID, STOP_ID } from './debugCommands.js';
+import { DEBUG_CONFIGURE_COMMAND_ID, DEBUG_CONFIGURE_LABEL, DEBUG_START_COMMAND_ID, DISCONNECT_ID, FOCUS_SESSION_ID, STOP_ID } from './debugCommands.js';
 import { debugConfigure } from './debugIcons.js';
 import { createDisconnectMenuItemAction } from './debugToolBar.js';
 import { WelcomeView } from './welcomeView.js';
-import { BREAKPOINTS_VIEW_ID, CONTEXT_DEBUGGERS_AVAILABLE, CONTEXT_DEBUG_STATE, CONTEXT_DEBUG_UX, CONTEXT_DEBUG_UX_KEY, getStateLabel, IDebugService, ILaunch, REPL_VIEW_ID, State, VIEWLET_ID, EDITOR_CONTRIBUTION_ID, IDebugEditorContribution } from '../common/debug.js';
+import { BREAKPOINTS_VIEW_ID, CONTEXT_DEBUG_UX, CONTEXT_DEBUG_UX_KEY, IDebugService, ILaunch, REPL_VIEW_ID, State, VIEWLET_ID, EDITOR_CONTRIBUTION_ID, IDebugEditorContribution } from '../common/debug.js';
 import { IExtensionService } from '../../../services/extensions/common/extensions.js';
 import { IWorkbenchLayoutService } from '../../../services/layout/browser/layoutService.js';
 import { IBaseActionViewItemOptions } from '../../../../base/browser/ui/actionbar/actionViewItems.js';
@@ -168,29 +167,6 @@ export class DebugViewPaneContainer extends ViewPaneContainer {
 	}
 }
 
-MenuRegistry.appendMenuItem(MenuId.ViewContainerTitle, {
-	when: ContextKeyExpr.and(
-		ContextKeyExpr.equals('viewContainer', VIEWLET_ID),
-		CONTEXT_DEBUG_UX.notEqualsTo('simple'),
-		WorkbenchStateContext.notEqualsTo('empty'),
-		ContextKeyExpr.or(
-			CONTEXT_DEBUG_STATE.isEqualTo('inactive'),
-			ContextKeyExpr.notEquals('config.debug.toolBarLocation', 'docked')
-		),
-		ContextKeyExpr.or(
-			ContextKeyExpr.not('config.debug.hideLauncherWhileDebugging'),
-			ContextKeyExpr.not('inDebugMode')
-		)
-	),
-	order: 10,
-	group: 'navigation',
-	command: {
-		precondition: CONTEXT_DEBUG_STATE.notEqualsTo(getStateLabel(State.Initializing)),
-		id: DEBUG_START_COMMAND_ID,
-		title: DEBUG_START_LABEL
-	}
-});
-
 registerAction2(class extends Action2 {
 	constructor() {
 		super({
@@ -203,26 +179,9 @@ registerAction2(class extends Action2 {
 			metadata: {
 				description: nls.localize2('openLaunchConfigDescription', 'Opens the file used to configure how your program is debugged')
 			},
-			f1: true,
+			f1: false,
 			icon: debugConfigure,
-			precondition: CONTEXT_DEBUG_UX.notEqualsTo('simple'),
-			menu: [{
-				id: MenuId.ViewContainerTitle,
-				group: 'navigation',
-				order: 20,
-				when: ContextKeyExpr.and(ContextKeyExpr.equals('viewContainer', VIEWLET_ID), CONTEXT_DEBUG_UX.notEqualsTo('simple'), WorkbenchStateContext.notEqualsTo('empty'),
-					ContextKeyExpr.or(CONTEXT_DEBUG_STATE.isEqualTo('inactive'), ContextKeyExpr.notEquals('config.debug.toolBarLocation', 'docked')))
-			}, {
-				id: MenuId.ViewContainerTitle,
-				order: 20,
-				// Show in debug viewlet secondary actions when debugging and debug toolbar is docked
-				when: ContextKeyExpr.and(ContextKeyExpr.equals('viewContainer', VIEWLET_ID), CONTEXT_DEBUG_STATE.notEqualsTo('inactive'), ContextKeyExpr.equals('config.debug.toolBarLocation', 'docked'))
-			}, {
-				id: MenuId.MenubarDebugMenu,
-				group: '2_configuration',
-				order: 1,
-				when: CONTEXT_DEBUGGERS_AVAILABLE
-			}]
+			precondition: CONTEXT_DEBUG_UX.notEqualsTo('simple')
 		});
 	}
 
@@ -261,7 +220,6 @@ registerAction2(class extends Action2 {
 	}
 });
 
-
 registerAction2(class extends Action2 {
 	constructor() {
 		super({
@@ -284,21 +242,5 @@ registerAction2(class extends Action2 {
 		} else {
 			await viewsService.openView(REPL_VIEW_ID);
 		}
-	}
-});
-
-MenuRegistry.appendMenuItem(MenuId.ViewContainerTitle, {
-	when: ContextKeyExpr.and(
-		ContextKeyExpr.equals('viewContainer', VIEWLET_ID),
-		CONTEXT_DEBUG_STATE.notEqualsTo('inactive'),
-		ContextKeyExpr.or(
-			ContextKeyExpr.equals('config.debug.toolBarLocation', 'docked'),
-			ContextKeyExpr.has('config.debug.hideLauncherWhileDebugging')
-		)
-	),
-	order: 10,
-	command: {
-		id: SELECT_AND_START_ID,
-		title: nls.localize('startAdditionalSession', "Start Additional Session"),
 	}
 });

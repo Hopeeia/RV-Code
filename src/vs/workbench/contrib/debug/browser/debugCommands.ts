@@ -8,7 +8,6 @@ import { List } from '../../../../base/browser/ui/list/listWidget.js';
 import { mainWindow } from '../../../../base/browser/window.js';
 import { KeyCode, KeyMod } from '../../../../base/common/keyCodes.js';
 import { DisposableStore } from '../../../../base/common/lifecycle.js';
-import { deepClone } from '../../../../base/common/objects.js';
 import { isWeb, isWindows } from '../../../../base/common/platform.js';
 import { ICodeEditor, isCodeEditor } from '../../../../editor/browser/editorBrowser.js';
 import { ServicesAccessor } from '../../../../editor/browser/editorExtensions.js';
@@ -18,7 +17,7 @@ import * as nls from '../../../../nls.js';
 import { ILocalizedString } from '../../../../platform/action/common/action.js';
 import { Action2, MenuId, MenuRegistry, registerAction2 } from '../../../../platform/actions/common/actions.js';
 import { IClipboardService } from '../../../../platform/clipboard/common/clipboardService.js';
-import { CommandsRegistry, ICommandService } from '../../../../platform/commands/common/commands.js';
+import { CommandsRegistry } from '../../../../platform/commands/common/commands.js';
 import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
 import { ContextKeyExpr, IContextKeyService } from '../../../../platform/contextkey/common/contextkey.js';
 import { InputFocusedContext } from '../../../../platform/contextkey/common/contextkeys.js';
@@ -29,16 +28,14 @@ import { IListService } from '../../../../platform/list/browser/listService.js';
 import { INotificationService } from '../../../../platform/notification/common/notification.js';
 import { IQuickInputService, IQuickPickItem } from '../../../../platform/quickinput/common/quickInput.js';
 import { ActiveEditorContext, PanelFocusContext, ResourceContextKey } from '../../../common/contextkeys.js';
-import { ViewContainerLocation } from '../../../common/views.js';
 import { IEditorService } from '../../../services/editor/common/editorService.js';
-import { IPaneCompositePartService } from '../../../services/panecomposite/browser/panecomposite.js';
 import { IViewsService } from '../../../services/views/common/viewsService.js';
 import { ChatContextKeys } from '../../chat/common/actions/chatContextKeys.js';
 import { IExtensionsWorkbenchService } from '../../extensions/common/extensions.js';
 import { TEXT_FILE_EDITOR_ID } from '../../files/common/files.js';
-import { CONTEXT_BREAKPOINT_INPUT_FOCUSED, CONTEXT_BREAKPOINTS_FOCUSED, CONTEXT_DEBUG_STATE, CONTEXT_DEBUGGERS_AVAILABLE, CONTEXT_DISASSEMBLY_VIEW_FOCUS, CONTEXT_EXPRESSION_SELECTED, CONTEXT_FOCUSED_SESSION_IS_ATTACH, CONTEXT_THREAD_HAS_MULTIPLE_STACK_FRAMES, CONTEXT_IN_DEBUG_MODE, CONTEXT_IN_DEBUG_REPL, CONTEXT_JUMP_TO_CURSOR_SUPPORTED, CONTEXT_STEP_INTO_TARGETS_SUPPORTED, CONTEXT_VARIABLES_FOCUSED, CONTEXT_WATCH_EXPRESSIONS_FOCUSED, DataBreakpointSetType, EDITOR_CONTRIBUTION_ID, getStateLabel, IConfig, IDataBreakpointInfoResponse, IDebugConfiguration, IDebugEditorContribution, IDebugService, IDebugSession, IEnablement, IExceptionBreakpoint, isFrameDeemphasized, IStackFrame, IThread, REPL_VIEW_ID, State, VIEWLET_ID } from '../common/debug.js';
+import { CONTEXT_BREAKPOINT_INPUT_FOCUSED, CONTEXT_BREAKPOINTS_FOCUSED, CONTEXT_DEBUG_STATE, CONTEXT_DEBUGGERS_AVAILABLE, CONTEXT_DISASSEMBLY_VIEW_FOCUS, CONTEXT_EXPRESSION_SELECTED, CONTEXT_FOCUSED_SESSION_IS_ATTACH, CONTEXT_THREAD_HAS_MULTIPLE_STACK_FRAMES, CONTEXT_IN_DEBUG_MODE, CONTEXT_IN_DEBUG_REPL, CONTEXT_JUMP_TO_CURSOR_SUPPORTED, CONTEXT_STEP_INTO_TARGETS_SUPPORTED, CONTEXT_VARIABLES_FOCUSED, CONTEXT_WATCH_EXPRESSIONS_FOCUSED, DataBreakpointSetType, EDITOR_CONTRIBUTION_ID, IConfig, IDataBreakpointInfoResponse, IDebugConfiguration, IDebugEditorContribution, IDebugService, IDebugSession, IEnablement, IExceptionBreakpoint, isFrameDeemphasized, IStackFrame, IThread, REPL_VIEW_ID } from '../common/debug.js';
 import { Breakpoint, DataBreakpoint, Expression, FunctionBreakpoint, Thread, Variable } from '../common/debugModel.js';
-import { saveAllBeforeDebugStart, resolveChildSession } from '../common/debugUtils.js';
+import { resolveChildSession } from '../common/debugUtils.js';
 import { showLoadedScriptMenu } from '../common/loadedScriptsPicker.js';
 import { openBreakpointSource } from './breakpointsView.js';
 import { showDebugSessionMenu } from './debugSessionPicker.js';
@@ -721,32 +718,6 @@ CommandsRegistry.registerCommand({
 });
 
 CommandsRegistry.registerCommand({
-	id: SELECT_AND_START_ID,
-	handler: async (accessor: ServicesAccessor, debugType: string | unknown, debugStartOptions?: { noDebug?: boolean }) => {
-		const quickInputService = accessor.get(IQuickInputService);
-		const debugService = accessor.get(IDebugService);
-
-		if (debugType) {
-			const configManager = debugService.getConfigurationManager();
-			const dynamicProviders = await configManager.getDynamicProviders();
-			for (const provider of dynamicProviders) {
-				if (provider.type === debugType) {
-					const pick = await provider.pick();
-					if (pick) {
-						await configManager.selectConfiguration(pick.launch, pick.config.name, pick.config, { type: provider.type });
-						debugService.startDebugging(pick.launch, pick.config, { noDebug: debugStartOptions?.noDebug, startedByUser: true });
-
-						return;
-					}
-				}
-			}
-		}
-
-		quickInputService.quickAccess.show(DEBUG_QUICK_ACCESS_PREFIX);
-	}
-});
-
-CommandsRegistry.registerCommand({
 	id: SELECT_DEBUG_CONSOLE_ID,
 	handler: async (accessor: ServicesAccessor) => {
 		const quickInputService = accessor.get(IQuickInputService);
@@ -757,34 +728,7 @@ CommandsRegistry.registerCommand({
 CommandsRegistry.registerCommand({
 	id: SELECT_DEBUG_SESSION_ID,
 	handler: async (accessor: ServicesAccessor) => {
-		showDebugSessionMenu(accessor, SELECT_AND_START_ID);
-	}
-});
-
-KeybindingsRegistry.registerCommandAndKeybindingRule({
-	id: DEBUG_START_COMMAND_ID,
-	weight: KeybindingWeight.WorkbenchContrib,
-	primary: KeyCode.F5,
-	when: ContextKeyExpr.and(CONTEXT_DEBUGGERS_AVAILABLE, CONTEXT_DEBUG_STATE.isEqualTo('inactive')),
-	handler: async (accessor: ServicesAccessor, debugStartOptions?: { config?: Partial<IConfig>; noDebug?: boolean }) => {
-		const debugService = accessor.get(IDebugService);
-		await saveAllBeforeDebugStart(accessor.get(IConfigurationService), accessor.get(IEditorService));
-		const { launch, name, getConfig } = debugService.getConfigurationManager().selectedConfiguration;
-		const config = await getConfig();
-		const configOrName = config ? Object.assign(deepClone(config), debugStartOptions?.config) : name;
-		await debugService.startDebugging(launch, configOrName, { noDebug: debugStartOptions?.noDebug, startedByUser: true }, false);
-	}
-});
-
-KeybindingsRegistry.registerCommandAndKeybindingRule({
-	id: DEBUG_RUN_COMMAND_ID,
-	weight: KeybindingWeight.WorkbenchContrib,
-	primary: KeyMod.CtrlCmd | KeyCode.F5,
-	mac: { primary: KeyMod.WinCtrl | KeyCode.F5 },
-	when: ContextKeyExpr.and(CONTEXT_DEBUGGERS_AVAILABLE, CONTEXT_DEBUG_STATE.notEqualsTo(getStateLabel(State.Initializing))),
-	handler: async (accessor: ServicesAccessor) => {
-		const commandService = accessor.get(ICommandService);
-		await commandService.executeCommand(DEBUG_START_COMMAND_ID, { noDebug: true });
+		showDebugSessionMenu(accessor);
 	}
 });
 
@@ -1158,19 +1102,6 @@ registerAction2(class ToggleExceptionBreakpointsAction extends Action2 {
 
 		disposables.add(quickPick.onDidHide(() => disposables.dispose()));
 		quickPick.show();
-	}
-});
-
-// When there are no debug extensions, open the debug viewlet when F5 is pressed so the user can read the limitations
-KeybindingsRegistry.registerCommandAndKeybindingRule({
-	id: 'debug.openView',
-	weight: KeybindingWeight.WorkbenchContrib,
-	when: CONTEXT_DEBUGGERS_AVAILABLE.toNegated(),
-	primary: KeyCode.F5,
-	secondary: [KeyMod.CtrlCmd | KeyCode.F5],
-	handler: async (accessor) => {
-		const paneCompositeService = accessor.get(IPaneCompositePartService);
-		await paneCompositeService.openPaneComposite(VIEWLET_ID, ViewContainerLocation.Sidebar, true);
 	}
 });
 

@@ -8,7 +8,7 @@ import { RunOnceScheduler } from '../../../../base/common/async.js';
 import { IModelService } from '../../../../editor/common/services/model.js';
 import { ILink } from '../../../../editor/common/languages.js';
 import { IWorkspaceContextService } from '../../../../platform/workspace/common/workspace.js';
-import { OUTPUT_MODE_ID, LOG_MODE_ID } from '../../../services/output/common/output.js';
+import { ANSI_OUTPUT_MODE_ID, OUTPUT_MODE_ID, LOG_MODE_ID } from '../../../services/output/common/output.js';
 import { OutputLinkComputer } from '../common/outputLinkComputer.js';
 import { IDisposable, dispose, Disposable } from '../../../../base/common/lifecycle.js';
 import { ILanguageFeaturesService } from '../../../../editor/common/services/languageFeatures.js';
@@ -24,7 +24,7 @@ export class OutputLinkProvider extends Disposable {
 
 	private worker?: OutputLinkWorkerClient;
 	private disposeWorkerScheduler: RunOnceScheduler;
-	private linkProviderRegistration: IDisposable | undefined;
+	private workspaceLinkProviderRegistration: IDisposable | undefined;
 
 	constructor(
 		@IWorkspaceContextService private readonly contextService: IWorkspaceContextService,
@@ -36,6 +36,9 @@ export class OutputLinkProvider extends Disposable {
 
 		this.disposeWorkerScheduler = this._register(new RunOnceScheduler(() => this.disposeWorker(), OutputLinkProvider.DISPOSE_WORKER_TIME));
 
+		this._register(this.languageFeaturesService.linkProvider.register({ language: ANSI_OUTPUT_MODE_ID, scheme: '*' }, {
+			provideLinks: async model => ({ links: await this.provideLinks(model.uri, true) })
+		}));
 		this.registerListeners();
 		this.updateLinkProviderWorker();
 	}
@@ -49,7 +52,7 @@ export class OutputLinkProvider extends Disposable {
 		// Setup link provider depending on folders being opened or not
 		const folders = this.contextService.getWorkspace().folders;
 		if (folders.length > 0) {
-			if (!this.linkProviderRegistration) {
+			if (!this.workspaceLinkProviderRegistration) {
 				this.linkProviderRegistration = this.languageFeaturesService.linkProvider.register([{ language: OUTPUT_MODE_ID, scheme: '*' }, { language: LOG_MODE_ID, scheme: '*' }], {
 					provideLinks: async model => {
 						const links = await this.provideLinks(model.uri);
@@ -59,8 +62,8 @@ export class OutputLinkProvider extends Disposable {
 				});
 			}
 		} else {
-			dispose(this.linkProviderRegistration);
-			this.linkProviderRegistration = undefined;
+			dispose(this.workspaceLinkProviderRegistration);
+			this.workspaceLinkProviderRegistration = undefined;
 		}
 
 		// Dispose worker to recreate with folders on next provideLinks request
@@ -78,8 +81,8 @@ export class OutputLinkProvider extends Disposable {
 		return this.worker;
 	}
 
-	private async provideLinks(modelUri: URI): Promise<ILink[]> {
-		return this.getOrCreateWorker().provideLinks(modelUri);
+	private async provideLinks(modelUri: URI, allowAbsoluteLocations = false): Promise<ILink[]> {
+		return this.getOrCreateWorker().provideLinks(modelUri, allowAbsoluteLocations);
 	}
 
 	private disposeWorker(): void {
@@ -115,9 +118,9 @@ class OutputLinkWorkerClient extends Disposable {
 		await this._workerClient.proxy.$setWorkspaceFolders(this.contextService.getWorkspace().folders.map(folder => folder.uri.toString()));
 	}
 
-	public async provideLinks(modelUri: URI): Promise<ILink[]> {
+	public async provideLinks(modelUri: URI, allowAbsoluteLocations: boolean): Promise<ILink[]> {
 		await this._initializeBarrier;
 		this._workerTextModelSyncClient.ensureSyncedResources([modelUri]);
-		return this._workerClient.proxy.$computeLinks(modelUri.toString());
+		return this._workerClient.proxy.$computeLinks(modelUri.toString(), allowAbsoluteLocations);
 	}
 }

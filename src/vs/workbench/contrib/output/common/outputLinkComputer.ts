@@ -51,7 +51,7 @@ export class OutputLinkComputer implements IWebWorkerServerRequestHandler {
 		return this.workerTextModelSyncServer.getModel(uri);
 	}
 
-	$computeLinks(uri: string): ILink[] {
+	$computeLinks(uri: string, allowAbsoluteLocations: boolean): ILink[] {
 		const model = this.getModel(uri);
 		if (!model) {
 			return [];
@@ -59,6 +59,17 @@ export class OutputLinkComputer implements IWebWorkerServerRequestHandler {
 
 		const links: ILink[] = [];
 		const lines = strings.splitLines(model.getValue());
+
+		const locationsByLine = new Map<number, ILink[]>();
+		if (allowAbsoluteLocations) {
+			for (let i = 0; i < lines.length; i++) {
+				const locations = OutputLinkComputer.detectFileLocations(lines[i], i + 1);
+				if (locations.length) {
+					locationsByLine.set(i, locations);
+					links.push(...locations);
+				}
+			}
+		}
 
 		// For each workspace root patterns
 		for (const [folderUri, folderPatterns] of this.patterns) {
@@ -73,10 +84,30 @@ export class OutputLinkComputer implements IWebWorkerServerRequestHandler {
 			};
 
 			for (let i = 0, len = lines.length; i < len; i++) {
-				links.push(...OutputLinkComputer.detectLinks(lines[i], i + 1, folderPatterns, resourceCreator));
+				const workspaceLinks = OutputLinkComputer.detectLinks(lines[i], i + 1, folderPatterns, resourceCreator);
+				const locations = locationsByLine.get(i);
+				links.push(...(locations ? workspaceLinks.filter(link => !locations.some(location => Range.areIntersecting(link.range, location.range))) : workspaceLinks));
 			}
 		}
 
+		return links;
+	}
+
+	/** Matches absolute compiler and build-tool locations, including files outside the workspace. */
+	static detectFileLocations(line: string, lineNumber: number): ILink[] {
+		// A path begins at a token boundary so URL segments and relative paths cannot become absolute links.
+		const location = /(?<![\p{L}\p{N}_:/\\])((?:[a-z]:[/\\]|\\\\|\/)[^:"<>|\r\n]*?)(?::([1-9]\d*)(?::(\d+))?|\s?\(([1-9]\d*)(?:,\s*(\d+))?\))(?![\p{L}\p{N}_])/giu;
+		const links: ILink[] = [];
+		for (const match of line.matchAll(location)) {
+			const filePath = match[1].trimEnd().replace(/\\/g, '/');
+			const row = match[2] ?? match[4];
+			const column = match[3] ?? match[5];
+			const uri = URI.file(filePath).with({ fragment: column && Number(column) > 0 ? row + ',' + column : row });
+			links.push({
+				range: new Range(lineNumber, match.index + 1, lineNumber, match.index + match[0].length + 1),
+				url: uri.toString()
+			});
+		}
 		return links;
 	}
 

@@ -1,54 +1,49 @@
 {
-  "schemaVersion": 1,
-  "name": "SampleProject",
-  "target": {
-    "board": "qemu-rv32-virt",
-    "arch": "rv32imac_zicsr",
-    "abi": "ilp32"
-  },
-  "toolchain": {
-    "root": "E:/ToolChains/xpack-riscv-none-elf-gcc-15.2.0-1",
-    "prefix": ""
-  },
-  "build": {
-    "directory": "Build/Debug",
-    "type": "Debug",
-    "generator": "Ninja"
-  },
-  "files": {
-    "sourceDirectories": [
-      "User",
-      "HAL",
-      "Startup"
-    ],
-    "includeDirectories": [
-      "User",
-      "HAL"
-    ],
-    "exclude": []
-  },
-  "linker": {
-    "script": "LD/link.ld"
-  },
-  "language": {
-    "cStandard": 11,
-    "cppStandard": 17
-  },
-  "defines": [
-    "MCU_RISCV32"
-  ],
-  "debug": {
-    "buildDirectory": "Build/GDB",
-    "stopAtMain": true
-  },
-  "qemu": {
-    "memoryMiB": 128
-  },
-  "tools": {
-    "cmake": "E:/RISCV/IDE/RV-Code/.build/rv-tools/CMake/cmake-4.4.5-windows-x86_64/bin/cmake.exe",
-    "clangTidy": "C:/Users/Ash/.vscode/extensions/ms-vscode.cpptools-1.35.6-win32-x64/LLVM/bin/clang-tidy.exe",
-    "qemu": "E:/RISCV/IDE/RV-Code/.build/rv-tools/qemu/qemu-system-riscv32.exe",
-    "ninja": "E:/RISCV/IDE/RV-Code/.build/rv-tools/ninja/ninja.exe",
-    "make": "E:/RISCV/IDE/RV-Code/.build/rv-tools/make/xpack-windows-build-tools-4.4.1-3/bin/make.exe"
-  }
+	"schemaVersion": 1,
+	"name": "SampleProject",
+	"target": {
+		"board": "CH32X035F8U6",
+		"arch": "rv32imac",
+		"abi": "ilp32"
+	},
+	"toolchain": {
+		"root": "E:/ToolChains/xpack-riscv-none-elf-gcc-15.2.0-1",
+		"prefix": ""
+	},
+	"build": {
+		"directory": "Build/Debug",
+		"type": "Debug",
+		"generator": "Ninja"
+	},
+	"files": {
+		"sourceDirectories": [
+			"User",
+			"Core",
+			"Debug",
+			"Peripheral/src",
+			"Startup"
+		],
+		"includeDirectories": [
+			"User",
+			"Core",
+			"Debug",
+			"Peripheral/inc"
+		],
+		"exclude": []
+	},
+	"linker": {
+		"script": "Ld/Link.ld"
+	},
+	"language": {
+		"cStandard": 99,
+		"cppStandard": 17
+	},
+	"defines": [
+		"CH32X035"
+	],
+	"tools": {
+		"cmake": "cmake",
+		"ninja": "ninja",
+		"clangTidy": "C:/Users/Ash/.vscode/extensions/ms-vscode.cpptools-1.35.6-win32-x64/LLVM/bin/clang-tidy.exe"
+	}
 }

@@ -10,6 +10,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <map>
 #include <regex>
 #include <set>
 #include <sstream>
@@ -30,6 +31,9 @@ using Json = nlohmann::json;
 namespace fs = std::filesystem;
 
 namespace {
+#ifndef _WIN32
+volatile std::sig_atomic_t cancelled = 0;
+#endif
 std::string readFile(const fs::path& path) {
 	std::ifstream stream(path, std::ios::binary);
 	if (!stream) { throw std::runtime_error("Cannot read: " + path.u8string()); }
@@ -58,6 +62,16 @@ bool within(const fs::path& parent, const fs::path& child) {
 	return !relative.empty() && *relative.begin() != ".." && !relative.is_absolute();
 }
 
+std::vector<std::string> splitFlags(const std::string& raw) {
+	std::vector<std::string> tokens;
+	std::istringstream stream(raw);
+	std::string token;
+	while (stream >> std::quoted(token)) {
+		if (!token.empty()) { tokens.push_back(token); }
+	}
+	return tokens;
+}
+
 #ifdef _WIN32
 std::wstring argument(const std::wstring& value) {
 	std::wstring result = L"\"";
@@ -75,6 +89,9 @@ std::wstring argument(const std::wstring& value) {
 #endif
 
 int execute(const fs::path& program, const std::vector<std::string>& arguments, const fs::path& directory, unsigned timeoutSeconds = 0, bool diagnosticsOnly = false, const fs::path& logPath = {}, std::string* captured = nullptr, bool streamOutput = false) {
+#ifndef _WIN32
+	if (cancelled) { return 130; }
+#endif
 	std::ofstream log;
 	if (!logPath.empty()) {
 		fs::create_directories(logPath.parent_path());
@@ -87,7 +104,7 @@ int execute(const fs::path& program, const std::vector<std::string>& arguments, 
 	invocation << '\n';
 	if (log) { log << invocation.str(); }
 	if (!diagnosticsOnly) { std::cout << invocation.str() << std::flush; }
-	const std::regex diagnostic("(^CMake (Error|Warning)\\b|\\b(warning|error|fatal error):|undefined reference to|multiple definition of|cannot find -l)", std::regex::icase);
+	const std::regex diagnostic("(^CMake (Error|Warning)\\b|\\b(warning|error|fatal error):|undefined reference to|multiple definition of|cannot find -l|region `(FLASH|RAM)' overflowed)", std::regex::icase);
 	const std::regex context("^\\s*([0-9]+\\s*\\||\\||\\^|~)");
 	std::string pending;
 	bool cmakeError = false, previousDiagnostic = false;
@@ -194,6 +211,9 @@ int execute(const fs::path& program, const std::vector<std::string>& arguments, 
 	bool timedOut = false;
 	const auto start = std::chrono::steady_clock::now();
 	while (waitpid(pid, &status, WNOHANG) == 0) {
+		if (cancelled) {
+			kill(-pid, SIGKILL); waitpid(pid, &status, 0); break;
+		}
 		if (timeoutSeconds && std::chrono::steady_clock::now() - start > std::chrono::seconds(timeoutSeconds)) {
 			kill(-pid, SIGKILL); waitpid(pid, &status, 0); timedOut = true; break;
 		}
@@ -201,7 +221,7 @@ int execute(const fs::path& program, const std::vector<std::string>& arguments, 
 	}
 	kill(-pid, SIGKILL);
 	reader.join(); close(output[0]);
-	const int exitCode = timedOut ? 124 : (WIFEXITED(status) ? WEXITSTATUS(status) : 1);
+	const int exitCode = cancelled ? 130 : (timedOut ? 124 : (WIFEXITED(status) ? WEXITSTATUS(status) : 1));
 #endif
 	if (!pending.empty()) { emitLine(pending); }
 	if (diagnosticsOnly && exitCode != 0 && exitCode != 124) { std::cerr << "error: " << program.filename().u8string() << " failed (exit " << exitCode << "). Full log: " << logPath.u8string() << std::endl; }
@@ -243,17 +263,55 @@ fs::path executable(const fs::path& root, const std::string& configured) {
 	throw std::runtime_error("Tool not found: " + configured);
 }
 
+std::string stripLinkerComments(const std::string& text) {
+	std::string out;
+	out.reserve(text.size());
+	for (size_t i = 0; i < text.size(); ) {
+		if (i + 1 < text.size() && text[i] == '/' && text[i + 1] == '*') {
+			i += 2;
+			while (i + 1 < text.size() && !(text[i] == '*' && text[i + 1] == '/')) {
+				if (text[i] == '\n') { out.push_back('\n'); }
+				++i;
+			}
+			if (i + 1 < text.size()) { i += 2; }
+		} else if (i + 1 < text.size() && text[i] == '/' && text[i + 1] == '/') {
+			i += 2;
+			while (i < text.size() && text[i] != '\n') { ++i; }
+		} else {
+			out.push_back(text[i++]);
+		}
+	}
+	return out;
+}
+
+uint64_t parseLinkerRegionLength(const std::string& scriptText, const std::string& regionName) {
+	const std::string clean = stripLinkerComments(scriptText);
+	std::string searchScope = clean;
+	const std::regex memoryBlock("\\bMEMORY\\s*\\{([\\s\\S]*?)\\}", std::regex::icase);
+	std::smatch blockMatch;
+	if (std::regex_search(clean, blockMatch, memoryBlock)) {
+		searchScope = blockMatch[1].str();
+	}
+	const std::regex pattern("\\b" + regionName + "\\b[^\\r\\n]*?LENGTH\\s*=\\s*(0x[0-9a-fA-F]+|[0-9]+)\\s*([KkMm]?)", std::regex::icase);
+	std::smatch match;
+	if (!std::regex_search(searchScope, match, pattern)) { return 0; }
+	const std::string rawNumber = match[1].str();
+	uint64_t value = rawNumber.rfind("0x", 0) == 0 || rawNumber.rfind("0X", 0) == 0
+		? std::stoull(rawNumber, nullptr, 16)
+		: std::stoull(rawNumber, nullptr, 10);
+	const std::string unit = match[2].str();
+	if (unit == "K" || unit == "k") { value *= 1024ULL; }
+	else if (unit == "M" || unit == "m") { value *= 1024ULL * 1024ULL; }
+	return value;
+}
+
 struct Project {
 	Json data;
 	fs::path file, root, build, toolBin;
 	std::string prefix;
 
-	explicit Project(const fs::path& projectFile, bool debugging = false) : file(fs::absolute(projectFile)), root(file.parent_path()) {
+	explicit Project(const fs::path& projectFile) : file(fs::absolute(projectFile)), root(file.parent_path()) {
 		data = Json::parse(readFile(file));
-		if (debugging) {
-			data.at("build")["directory"] = data.value("debug", Json::object()).value("buildDirectory", "Build/GDB");
-			data.at("build")["type"] = "Debug";
-		}
 		if (data.at("schemaVersion") != 1) { throw std::runtime_error("Unsupported .rvprj schemaVersion"); }
 		for (const auto* key : {"name", "target", "toolchain", "build", "files", "linker"}) {
 			if (!data.contains(key)) { throw std::runtime_error(std::string("Missing project field: ") + key); }
@@ -265,7 +323,7 @@ struct Project {
 				throw std::runtime_error(std::string("Invalid target ") + key);
 			}
 		}
-		if (data.at("target").at("arch").get<std::string>().rfind("rv32", 0) != 0) { throw std::runtime_error("This initial project core supports RV32 targets only"); }
+		if (data.at("target").at("arch").get<std::string>().rfind("rv32", 0) != 0) { throw std::runtime_error("This project core supports RV32 targets only"); }
 		const std::string type = data.at("build").value("type", "Debug");
 		if (type != "Debug" && type != "Release" && type != "RelWithDebInfo" && type != "MinSizeRel") { throw std::runtime_error("Invalid build type"); }
 		build = resolve(root, data.at("build").at("directory"));
@@ -299,7 +357,24 @@ struct Project {
 	}
 
 	fs::path tool(const std::string& name, const std::string& fallback) const {
-		return executable(root, data.value("tools", Json::object()).value(name, fallback));
+		const std::string configured = data.value("tools", Json::object()).value(name, fallback);
+		try {
+			return executable(root, configured);
+		} catch (const std::runtime_error&) {
+			if (configured != fallback && !fallback.empty()) {
+				return executable(root, fallback);
+			}
+			throw;
+		}
+	}
+
+	bool isSystemIgnoredDir(const fs::path& dir) const {
+		const auto name = dir.filename().u8string();
+		if (name.empty()) { return false; }
+		if (name[0] == '.') { return true; }
+		if (name == "node_modules" || name == "Build" || name == "build") { return true; }
+		if (fs::exists(dir / "CMakeCache.txt")) { return true; }
+		return false;
 	}
 
 	bool excluded(const fs::path& path) const {
@@ -311,21 +386,107 @@ struct Project {
 		return false;
 	}
 
-	void generate() const {
-		std::set<std::string> sources, includes;
-		for (const auto& item : data.at("files").at("sourceDirectories")) {
-			const auto directory = resolve(root, item);
-			if (!fs::is_directory(directory)) { throw std::runtime_error("Source directory not found: " + directory.u8string()); }
-			for (fs::recursive_directory_iterator entry(directory), end; entry != end; ++entry) {
-				if (excluded(entry->path())) { if (entry->is_directory()) { entry.disable_recursion_pending(); } continue; }
-				if (!entry->is_regular_file()) { continue; }
-				const auto extension = entry->path().extension().string();
-				if (extension == ".c" || extension == ".cpp" || extension == ".cc" || extension == ".cxx" || extension == ".S" || extension == ".s") { sources.insert(entry->path().generic_u8string()); }
-				if (extension == ".h" || extension == ".hpp") { includes.insert(entry->path().parent_path().generic_u8string()); }
+	bool compilerSupportsFlag(const std::string& flagValue) const {
+		const auto probeDir = build / "probe";
+		writeFile(probeDir / "flag_probe.c", "void __rv_flag_probe(void) {}\n");
+		std::string output;
+		const int code = execute(compiler("gcc"), {flagValue, "-c", (probeDir / "flag_probe.c").u8string(), "-o", (probeDir / "flag_probe.o").u8string()}, root, 10, true, {}, &output);
+		return code == 0;
+	}
+
+	bool compilerSupportsMarch(const std::string& archValue, const std::string& abiValue) const {
+		const auto probeDir = build / "probe";
+		writeFile(probeDir / "arch_probe.c", "void __rv_arch_probe(void) {}\n");
+		std::string output;
+		const int code = execute(compiler("gcc"), {"-march=" + archValue, "-mabi=" + abiValue, "-c", (probeDir / "arch_probe.c").u8string(), "-o", (probeDir / "arch_probe.o").u8string()}, root, 10, true, {}, &output);
+		return code == 0;
+	}
+
+	std::string effectiveArch() const {
+		const std::string configured = data.at("target").at("arch").get<std::string>();
+		const std::string abi = data.at("target").at("abi").get<std::string>();
+		if (prefix.find("wch") == std::string::npos && prefix.find("embed") == std::string::npos) {
+			std::string baseArch = configured;
+			const auto zPos = baseArch.find("_zi");
+			if (zPos != std::string::npos) { baseArch = baseArch.substr(0, zPos); }
+			for (const auto& candidate : {baseArch + "_zicsr_zifencei", baseArch + "_zicsr", configured}) {
+				if (compilerSupportsMarch(candidate, abi)) { return candidate; }
 			}
 		}
-		if (sources.empty()) { throw std::runtime_error("No source files selected"); }
-		for (const auto& item : data.at("files").value("includeDirectories", std::vector<std::string>{})) { includes.insert(resolve(root, item).generic_u8string()); }
+		if (compilerSupportsMarch(configured, abi)) { return configured; }
+		const auto pos = configured.find("_zi");
+		if (pos != std::string::npos) {
+			const std::string stripped = configured.substr(0, pos);
+			if (compilerSupportsMarch(stripped, abi)) { return stripped; }
+		}
+		return configured;
+	}
+
+	static bool isStartupAsmName(const fs::path& file) {
+		std::string name = file.filename().u8string();
+		for (auto& ch : name) { ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch))); }
+		const bool isAsm = name.size() > 2 && name.substr(name.size() - 2) == ".s";
+		return isAsm && name.rfind("startup", 0) == 0;
+	}
+
+	void generate() const {
+		std::set<std::string> sources, includes;
+		const std::string configuredStartup = data.at("files").value("startupFile", std::string{});
+		fs::path startupPath;
+		if (!configuredStartup.empty()) {
+			startupPath = resolve(root, configuredStartup);
+			if (!fs::is_regular_file(startupPath)) {
+				throw std::runtime_error("Startup file not found: " + startupPath.u8string());
+			}
+		}
+		const auto startupCanon = startupPath.empty() ? fs::path{} : fs::weakly_canonical(startupPath);
+		const auto collectFromDir = [&](const fs::path& directory, bool skipSystemDirs) {
+			if (!fs::is_directory(directory)) { return; }
+			for (fs::recursive_directory_iterator entry(directory), end; entry != end; ++entry) {
+				if (entry->is_directory() && (excluded(entry->path()) || (skipSystemDirs && isSystemIgnoredDir(entry->path())))) {
+					entry.disable_recursion_pending();
+					continue;
+				}
+				if (excluded(entry->path())) { continue; }
+				if (!entry->is_regular_file()) { continue; }
+				const auto extension = entry->path().extension().string();
+				if (extension == ".c" || extension == ".cpp" || extension == ".cc" || extension == ".cxx" || extension == ".S" || extension == ".s") {
+					if (!startupCanon.empty()) {
+						const auto entryCanon = fs::weakly_canonical(entry->path());
+						if (entryCanon == startupCanon || isStartupAsmName(entry->path())) { continue; }
+					}
+					sources.insert(entry->path().generic_u8string());
+				}
+				if (extension == ".h" || extension == ".hpp") { includes.insert(entry->path().parent_path().generic_u8string()); }
+			}
+		};
+		// Automatically discover all non-excluded folders and source/header files under the project root.
+		if (data.at("files").value("autoInclude", true)) {
+			collectFromDir(root, true);
+		}
+		for (const auto& item : data.at("files").value("sourceDirectories", std::vector<std::string>{})) {
+			const auto directory = resolve(root, item);
+			if (excluded(directory)) { continue; }
+			if (!fs::is_directory(directory)) { throw std::runtime_error("Source directory not found: " + directory.u8string()); }
+			collectFromDir(directory, false);
+		}
+		if (sources.empty() && startupPath.empty()) { throw std::runtime_error("No source files selected"); }
+		for (const auto& item : data.at("files").value("includeDirectories", std::vector<std::string>{})) {
+			const auto dir = resolve(root, item);
+			if (!excluded(dir)) { includes.insert(dir.generic_u8string()); }
+		}
+
+		const auto settings = data.value("buildSettings", Json::object());
+		const auto tp = settings.value("targetProcessor", Json::object());
+		const auto opt = settings.value("optimization", Json::object());
+		const auto warn = settings.value("warnings", Json::object());
+		const auto dbg = settings.value("debugging", Json::object());
+		const auto asmOpts = settings.value("assembler", Json::object());
+		const auto cOpts = settings.value("cCompiler", Json::object());
+		const auto ldOpts = settings.value("linker", Json::object());
+		const auto flashOpts = settings.value("flashImage", Json::object());
+		const auto lstOpts = settings.value("listing", Json::object());
+
 		std::ostringstream cmake;
 		cmake << "# Generated by RV-Code. Edit the .rvprj project instead.\ncmake_minimum_required(VERSION 3.24)\n"
 			<< "set(CMAKE_SYSTEM_NAME Generic)\nset(CMAKE_SYSTEM_PROCESSOR riscv32)\nset(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)\n";
@@ -334,43 +495,176 @@ struct Project {
 		}
 		cmake << "project(" << data.at("name").get<std::string>() << " LANGUAGES C CXX ASM)\nset(CMAKE_EXPORT_COMPILE_COMMANDS ON)\n";
 		const auto language = data.value("language", Json::object());
-		const int cStandard = language.value("cStandard", 11), cppStandard = language.value("cppStandard", 17);
+		const int cStandard = language.value("cStandard", 99), cppStandard = language.value("cppStandard", 17);
 		if (std::set<int>{90, 99, 11, 17, 23}.count(cStandard) == 0 || std::set<int>{11, 14, 17, 20, 23}.count(cppStandard) == 0) { throw std::runtime_error("Unsupported C/C++ language standard"); }
-		cmake << "set(CMAKE_C_STANDARD " << cStandard << ")\nset(CMAKE_C_STANDARD_REQUIRED ON)\nset(CMAKE_C_EXTENSIONS OFF)\nset(CMAKE_CXX_STANDARD " << cppStandard << ")\nset(CMAKE_CXX_STANDARD_REQUIRED ON)\nset(CMAKE_CXX_EXTENSIONS OFF)\nadd_executable(Firmware\n";
+		const bool gnuExtensions = cOpts.value("gnuExtensions", true);
+		cmake << "set(CMAKE_C_STANDARD " << cStandard << ")\nset(CMAKE_C_STANDARD_REQUIRED ON)\nset(CMAKE_C_EXTENSIONS " << (gnuExtensions ? "ON" : "OFF") << ")\nset(CMAKE_CXX_STANDARD " << cppStandard << ")\nset(CMAKE_CXX_STANDARD_REQUIRED ON)\nset(CMAKE_CXX_EXTENSIONS " << (gnuExtensions ? "ON" : "OFF") << ")\nadd_executable(Firmware\n";
+		if (!startupPath.empty()) { cmake << quote(startupPath.generic_u8string()) << "\n"; }
 		for (const auto& source : sources) { cmake << quote(source) << "\n"; }
 		cmake << ")\nset_target_properties(Firmware PROPERTIES SUFFIX .elf)\ntarget_include_directories(Firmware PRIVATE\n";
 		for (const auto& include : includes) { cmake << quote(include) << "\n"; }
+		for (const auto& asmInc : asmOpts.value("includeDirectories", std::vector<std::string>{})) {
+			cmake << "$<$<COMPILE_LANGUAGE:ASM>:" << quote(resolve(root, asmInc).generic_u8string()) << ">\n";
+		}
 		cmake << ")\ntarget_compile_definitions(Firmware PRIVATE\n";
 		for (const auto& define : data.value("defines", std::vector<std::string>{})) { cmake << quote(define) << "\n"; }
-		const auto arch = data.at("target").at("arch").get<std::string>(), abi = data.at("target").at("abi").get<std::string>();
+		for (const auto& asmDef : asmOpts.value("defines", std::vector<std::string>{})) {
+			cmake << "$<$<COMPILE_LANGUAGE:ASM>:" << quote(asmDef) << ">\n";
+		}
+		cmake << ")\n";
+
+		// Assemble MounRiver-compatible Target Processor, Optimization, Warnings, Debugging, Assembler and C Compiler flags
+		const auto arch = effectiveArch(), abi = data.at("target").at("abi").get<std::string>();
+		std::vector<std::string> commonFlags{"-march=" + arch, "-mabi=" + abi};
+		const std::string codeModel = tp.value("codeModel", "default");
+		if (codeModel != "default" && !codeModel.empty()) { commonFlags.push_back("-mcmodel=" + codeModel); }
+		const int smallDataLimit = tp.value("smallDataLimit", 8);
+		if (smallDataLimit >= 0) { commonFlags.push_back("-msmall-data-limit=" + std::to_string(smallDataLimit)); }
+		if (tp.value("saveRestore", false)) { commonFlags.push_back("-msave-restore"); }
+		for (const auto& tok : splitFlags(tp.value("otherTargetFlags", ""))) { commonFlags.push_back(tok); }
+
+		std::vector<std::string> compileFlags = commonFlags;
+		const std::string optLevel = opt.value("level", "-Os");
+		if (!optLevel.empty() && optLevel != "default") { compileFlags.push_back(optLevel); }
+		if (opt.value("messageLength", true)) { compileFlags.push_back("-fmessage-length=0"); }
+		if (opt.value("signedChar", true)) { compileFlags.push_back("-fsigned-char"); }
+		if (opt.value("functionSections", true)) { compileFlags.push_back("-ffunction-sections"); }
+		if (opt.value("dataSections", true)) { compileFlags.push_back("-fdata-sections"); }
+		if (opt.value("noCommon", true)) { compileFlags.push_back("-fno-common"); }
+		if (opt.value("noInlineFunctions", false)) { compileFlags.push_back("-fno-inline-functions"); }
+		if (opt.value("freestanding", false)) { compileFlags.push_back("-ffreestanding"); }
+		if (opt.value("noBuiltin", false)) { compileFlags.push_back("-fno-builtin"); }
+		if (opt.value("singlePrecisionConstant", false)) { compileFlags.push_back("-fsingle-precision-constant"); }
+		if (opt.value("pic", false)) { compileFlags.push_back("-fPIC"); }
+		if (opt.value("lto", false)) { compileFlags.push_back("-flto"); }
+		if (opt.value("noMoveLoopInvariants", false)) { compileFlags.push_back("-fno-move-loop-invariants"); }
+		if (opt.value("highcodeGenSectionName", false) && compilerSupportsFlag("--param=highcode-gen-section-name=1")) {
+			compileFlags.push_back("--param=highcode-gen-section-name=1");
+		}
+		if (opt.value("wchSoftLib", false)) {
+			compileFlags.push_back("-Xassembler");
+			compileFlags.push_back("-wchsoftlib");
+		}
+		if (opt.value("pipe", false)) { compileFlags.push_back("-pipe"); }
+		if (opt.value("noShowCaret", false)) { compileFlags.push_back("-fno-diagnostics-show-caret"); }
+		for (const auto& tok : splitFlags(opt.value("otherFlags", ""))) { compileFlags.push_back(tok); }
+
+		// Warnings
+		if (warn.value("allWarnings", true)) { compileFlags.push_back("-Wall"); }
+		if (warn.value("extraWarnings", false)) { compileFlags.push_back("-Wextra"); }
+		if (warn.value("unusedWarning", false)) { compileFlags.push_back("-Wunused"); }
+		if (warn.value("uninitializedWarning", false)) { compileFlags.push_back("-Wuninitialized"); }
+		if (warn.value("missingDeclarations", false)) { compileFlags.push_back("-Wmissing-declarations"); }
+		if (warn.value("pointerArith", false)) { compileFlags.push_back("-Wpointer-arith"); }
+		if (warn.value("shadow", false)) { compileFlags.push_back("-Wshadow"); }
+		if (warn.value("pedantic", false)) { compileFlags.push_back("-Wpedantic"); }
+		if (warn.value("warningsAsErrors", false)) { compileFlags.push_back("-Werror"); }
+		if (warn.value("inhibitAllWarnings", false)) { compileFlags.push_back("-w"); }
+		compileFlags.push_back("-Wno-attributes");
+		for (const auto& tok : splitFlags(warn.value("otherFlags", ""))) { compileFlags.push_back(tok); }
+
+		// Debugging
+		const std::string dbgLevel = dbg.value("level", "-g");
+		if (!dbgLevel.empty() && dbgLevel != "none") { compileFlags.push_back(dbgLevel); }
+		const std::string dbgFormat = dbg.value("format", "default");
+		if (!dbgFormat.empty() && dbgFormat != "default") { compileFlags.push_back(dbgFormat); }
+		for (const auto& tok : splitFlags(dbg.value("otherFlags", ""))) { compileFlags.push_back(tok); }
+
+		cmake << "target_compile_options(Firmware PRIVATE";
+		for (const auto& flag : compileFlags) { cmake << " " << quote(flag); }
+		for (const auto& tok : splitFlags(cOpts.value("otherFlags", ""))) {
+			cmake << " $<$<COMPILE_LANGUAGE:C,CXX>:" << quote(tok) << ">";
+		}
+		for (const auto& tok : splitFlags(asmOpts.value("otherFlags", ""))) {
+			cmake << " $<$<COMPILE_LANGUAGE:ASM>:" << quote(tok) << ">";
+		}
+		cmake << " $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions> $<$<COMPILE_LANGUAGE:CXX>:-fno-rtti>)\n";
+
+		// Linker flags (General + Libraries + Miscellaneous)
 		const auto script = resolve(root, data.at("linker").at("script")).generic_u8string();
-		cmake << ")\ntarget_compile_options(Firmware PRIVATE -march=" << arch << " -mabi=" << abi
-			<< " -mcmodel=medany -ffunction-sections -fdata-sections -Wall -Wextra $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions> $<$<COMPILE_LANGUAGE:CXX>:-fno-rtti>)\n"
-			<< "target_link_options(Firmware PRIVATE -march=" << arch << " -mabi=" << abi << " -mcmodel=medany -nostartfiles --specs=nosys.specs -Wl,--gc-sections " << quote("-T" + script) << " " << quote("-Wl,-Map=" + (build / "Firmware.map").generic_u8string()) << ")\n"
-			<< "set_property(TARGET Firmware APPEND PROPERTY LINK_DEPENDS " << quote(script) << ")\n"
-			<< "add_custom_command(TARGET Firmware POST_BUILD\nCOMMAND " << quote(compiler("objcopy").generic_u8string()) << " -O binary $<TARGET_FILE:Firmware> " << quote((build / "Firmware.bin").generic_u8string())
-			<< "\nCOMMAND " << quote(compiler("objcopy").generic_u8string()) << " -O ihex $<TARGET_FILE:Firmware> " << quote((build / "Firmware.hex").generic_u8string())
-			<< "\nVERBATIM)\n";
+		std::vector<std::string> linkFlags = commonFlags;
+		if (opt.value("lto", false)) { linkFlags.push_back("-flto"); }
+		if (ldOpts.value("nostartfiles", data.at("linker").value("nostartfiles", true))) { linkFlags.push_back("-nostartfiles"); }
+		if (ldOpts.value("nodefaultlibs", data.at("linker").value("nodefaultlibs", false))) { linkFlags.push_back("-nodefaultlibs"); }
+		if (ldOpts.value("nostdlib", data.at("linker").value("nostdlib", false))) { linkFlags.push_back("-nostdlib"); }
+		if (ldOpts.value("gcSections", data.at("linker").value("gcSections", true))) { linkFlags.push_back("-Wl,--gc-sections"); }
+		if (ldOpts.value("printGcSections", false)) { linkFlags.push_back("-Wl,--print-gc-sections"); }
+		if (ldOpts.value("useNewlibNano", true)) { linkFlags.push_back("--specs=nano.specs"); }
+		if (ldOpts.value("useNosys", true)) { linkFlags.push_back("--specs=nosys.specs"); }
+		if (ldOpts.value("printfFloat", false)) { linkFlags.push_back("-u"); linkFlags.push_back("_printf_float"); }
+		if (ldOpts.value("scanfFloat", false)) { linkFlags.push_back("-u"); linkFlags.push_back("_scanf_float"); }
+		if (ldOpts.value("crossReference", false)) { linkFlags.push_back("-Wl,--cref"); }
+		if (ldOpts.value("printMap", false)) { linkFlags.push_back("-Wl,--print-map"); }
+		if (ldOpts.value("printMemoryUsage", false)) { linkFlags.push_back("-Wl,--print-memory-usage"); }
+		if (ldOpts.value("verbose", false)) { linkFlags.push_back("-v"); }
+
+		linkFlags.push_back("-T" + script);
+		linkFlags.push_back("-Wl,-Map=" + (build / "Firmware.map").generic_u8string());
+
+		for (const auto& libPath : ldOpts.value("libraryPaths", data.at("linker").value("libraryPaths", std::vector<std::string>{}))) {
+			linkFlags.push_back("-L" + resolve(root, libPath).generic_u8string());
+		}
+		for (const auto& xlinkFlag : ldOpts.value("linkerFlags", std::vector<std::string>{})) {
+			if (!xlinkFlag.empty()) { linkFlags.push_back("-Xlinker"); linkFlags.push_back(xlinkFlag); }
+		}
+		std::vector<std::string> linkLibs;
+		for (const auto& objPath : ldOpts.value("otherObjects", std::vector<std::string>{})) {
+			if (!objPath.empty()) { linkLibs.push_back(resolve(root, objPath).generic_u8string()); }
+		}
+		for (const auto& tok : splitFlags(ldOpts.value("otherFlags", ""))) { linkFlags.push_back(tok); }
+		for (const auto& lib : ldOpts.value("libraries", data.at("linker").value("libraries", std::vector<std::string>{}))) {
+			if (!lib.empty()) { linkLibs.push_back(lib.rfind("-l", 0) == 0 ? lib : "-l" + lib); }
+		}
+
+		cmake << "target_link_options(Firmware PRIVATE";
+		for (const auto& flag : linkFlags) { cmake << " " << quote(flag); }
+		cmake << ")\n";
+		if (!linkLibs.empty()) {
+			cmake << "target_link_libraries(Firmware PRIVATE";
+			for (const auto& lib : linkLibs) { cmake << " " << quote(lib); }
+			cmake << ")\n";
+		}
+		cmake << "set_property(TARGET Firmware APPEND PROPERTY LINK_DEPENDS " << quote(script) << ")\n";
+
+		// Post-Build Flash Image (.hex / .bin) & Listing (.lst)
+		cmake << "add_custom_command(TARGET Firmware POST_BUILD\n"
+			<< "COMMAND " << quote(compiler("objcopy").generic_u8string()) << " -O binary $<TARGET_FILE:Firmware> " << quote((build / "Firmware.bin").generic_u8string())
+			<< "\nCOMMAND " << quote(compiler("objcopy").generic_u8string()) << " -O ihex $<TARGET_FILE:Firmware> " << quote((build / "Firmware.hex").generic_u8string());
+
+		if (lstOpts.value("enabled", false)) {
+			try {
+				const auto objdump = compiler("objdump");
+				cmake << "\nCOMMAND " << quote(objdump.generic_u8string());
+				if (lstOpts.value("allHeaders", true)) { cmake << " --all-headers"; }
+				if (lstOpts.value("demangle", true)) { cmake << " --demangle"; }
+				if (lstOpts.value("disassemble", true)) { cmake << " --disassemble"; }
+				if (lstOpts.value("source", false)) { cmake << " --source"; }
+				if (lstOpts.value("lineNumbers", false)) { cmake << " --line-numbers"; }
+				if (lstOpts.value("wide", false)) { cmake << " --wide"; }
+				cmake << " $<TARGET_FILE:Firmware> > " << quote((build / "Firmware.lst").generic_u8string());
+			} catch (const std::runtime_error&) {}
+		}
+		cmake << "\nVERBATIM)\n";
+		(void)flashOpts;
 		writeFile(root / ".rv-code/generated/CMakeLists.txt", cmake.str());
 	}
 
-	int configure() const {
+	int configure(bool verbose = false) const {
 		generate();
 		writeFile(build / "build.log", "");
 		const std::string generator = data.at("build").value("generator", "Ninja");
 		if (generator != "Ninja" && generator != "MinGW Makefiles" && generator != "Unix Makefiles") { throw std::runtime_error("Unsupported build generator"); }
 		const auto make = generator == "Ninja" ? tool("ninja", "ninja") : tool("make", "make");
-		const int code = execute(tool("cmake", "cmake"), {"--fresh", "-S", (root / ".rv-code/generated").u8string(), "-B", build.u8string(), "-G", generator, "-DCMAKE_MAKE_PROGRAM=" + make.generic_u8string(), "-DCMAKE_BUILD_TYPE=" + data.at("build").value("type", "Debug")}, root, 0, true, build / "build.log");
+		const int code = execute(tool("cmake", "cmake"), {"--fresh", "-S", (root / ".rv-code/generated").u8string(), "-B", build.u8string(), "-G", generator, "-DCMAKE_MAKE_PROGRAM=" + make.generic_u8string(), "-DCMAKE_BUILD_TYPE=" + data.at("build").value("type", "Debug")}, root, 0, !verbose, build / "build.log");
 		if (code == 0) { writeFile(build / "rv-project.config.json", data.dump(2)); }
 		return code;
 	}
 
-	int compile() const {
+	int compile(bool verbose = false) const {
 		fs::remove(build / "rv-project.success.json");
-		int result = configure();
+		int result = configure(verbose);
 		if (result != 0) { return result; }
-		// Remove the success marker first: a failed build must never authorize an old ELF for Run.
-		result = execute(tool("cmake", "cmake"), {"--build", build.u8string(), "--parallel"}, root, 0, true, build / "build.log");
+		result = execute(tool("cmake", "cmake"), {"--build", build.u8string(), "--parallel"}, root, 0, !verbose, build / "build.log");
 		if (result == 0) {
 			for (const auto* name : {"Firmware.elf", "Firmware.bin", "Firmware.hex", "Firmware.map"}) {
 				if (!fs::is_regular_file(build / name)) { throw std::runtime_error(std::string("Missing firmware output: ") + name); }
@@ -395,14 +689,41 @@ struct Project {
 			if (row >> text >> initialized >> bss) { found = true; break; }
 		}
 		if (!found) { throw std::runtime_error("Cannot parse toolchain size output"); }
-		const bool ramImage = data.at("target").value("board", "") == "qemu-rv32-virt";
-		const uint64_t ram = ramImage ? text + initialized + bss : initialized + bss;
-		const uint64_t capacity = ramImage ? data.value("qemu", Json::object()).value("memoryMiB", 128ull) * 1024 * 1024 : 0;
-		writeFile(build / "Firmware.size.json", Json{{"tool", compiler("size").generic_u8string()}, {"text", text}, {"data", initialized}, {"bss", bss}, {"imageBytes", text + initialized}, {"ramBytes", ram}, {"ramCapacityBytes", capacity}, {"ramImage", ramImage}}.dump(2));
+
+		const std::string scriptText = readFile(resolve(root, data.at("linker").at("script")));
+		const uint64_t flashCapacity = parseLinkerRegionLength(scriptText, "FLASH");
+		uint64_t ramCapacity = parseLinkerRegionLength(scriptText, "RAM");
+		if (ramCapacity == 0) { ramCapacity = parseLinkerRegionLength(scriptText, "ram"); }
+
+		const bool ramImage = (flashCapacity == 0 && ramCapacity > 0);
+		const uint64_t flashBytes = text + initialized;
+		const uint64_t ramBytes = ramImage ? (text + initialized + bss) : (initialized + bss);
+
+		writeFile(build / "Firmware.size.json", Json{
+			{"tool", compiler("size").generic_u8string()},
+			{"board", data.at("target").value("board", "")},
+			{"text", text},
+			{"data", initialized},
+			{"bss", bss},
+			{"flashBytes", flashBytes},
+			{"flashCapacityBytes", flashCapacity},
+			{"imageBytes", flashBytes},
+			{"ramBytes", ramBytes},
+			{"ramCapacityBytes", ramCapacity},
+			{"ramImage", ramImage}
+		}.dump(2));
+
 		std::cout << "Memory (" << prefix << "size): text=" << text << " B, data=" << initialized << " B, bss=" << bss << " B\n";
-		std::cout << "RAM: " << ram << " B";
-		if (capacity) { std::cout << " / " << capacity << " B (" << static_cast<double>(ram) * 100 / static_cast<double>(capacity) << "%)"; }
-		std::cout << "; image: " << text + initialized << " B" << (ramImage ? "; Flash: N/A (RAM-loaded QEMU image)" : "") << std::endl;
+		if (flashCapacity > 0) {
+			std::cout << "Flash: " << flashBytes << " B / " << flashCapacity << " B (" << std::fixed << std::setprecision(1) << (static_cast<double>(flashBytes) * 100.0 / static_cast<double>(flashCapacity)) << "%); ";
+		} else {
+			std::cout << "Flash: " << flashBytes << " B; ";
+		}
+		std::cout << "RAM: " << ramBytes << " B";
+		if (ramCapacity > 0) {
+			std::cout << " / " << ramCapacity << " B (" << std::fixed << std::setprecision(1) << (static_cast<double>(ramBytes) * 100.0 / static_cast<double>(ramCapacity)) << "%)";
+		}
+		std::cout << std::endl;
 		return 0;
 	}
 
@@ -410,14 +731,13 @@ struct Project {
 		if (!fs::is_regular_file(build / "compile_commands.json") || !fs::is_regular_file(build / "rv-project.config.json") || Json::parse(readFile(build / "rv-project.config.json")) != data) {
 			if (configure() != 0) { throw std::runtime_error("Cannot configure C/C++ language service; see build.log"); }
 		}
-		// xPack's 'riscv-none-elf' triple does not encode XLEN and cannot be inferred by
-		// Clang. Adapt a separate language database; GCC's actual build commands stay intact.
 		const auto languageDirectory = build / "language";
 		writeFile(languageDirectory / "empty.c", "");
 		std::map<std::string, std::vector<std::string>> systemIncludes;
+		const auto arch = effectiveArch(), abi = data.at("target").at("abi").get<std::string>();
 		for (const auto& language : {std::string("c"), std::string("c++")}) {
 			std::string output;
-			const int code = execute(compiler(language == "c" ? "gcc" : "g++"), {"-E", "-v", "-x", language, "-march=" + data.at("target").at("arch").get<std::string>(), "-mabi=" + data.at("target").at("abi").get<std::string>(), (languageDirectory / "empty.c").u8string()}, root, 10, true, languageDirectory / "compiler-query.log", &output);
+			const int code = execute(compiler(language == "c" ? "gcc" : "g++"), {"-E", "-v", "-x", language, "-march=" + arch, "-mabi=" + abi, (languageDirectory / "empty.c").u8string()}, root, 10, true, languageDirectory / "compiler-query.log", &output);
 			if (code != 0) { throw std::runtime_error("Cannot query selected compiler system headers"); }
 			bool collecting = false;
 			std::istringstream lines(output); std::string line;
@@ -428,7 +748,6 @@ struct Project {
 				const auto start = line.find_first_not_of(" \t\r"), end = line.find_last_not_of(" \t\r");
 				if (start == std::string::npos) { continue; }
 				const auto directory = fs::weakly_canonical(resolve(root, line.substr(start, end - start + 1)));
-				// Clang ships its own builtin headers; use GCC's target library headers only.
 				if (directory.generic_u8string().find("/lib/gcc/") != std::string::npos && directory.filename() == "include") { continue; }
 				if (fs::is_directory(directory)) { systemIncludes[language].push_back(directory.generic_u8string()); }
 			}
@@ -440,9 +759,10 @@ struct Project {
 			const auto language = extension == ".cpp" || extension == ".cc" || extension == ".cxx" ? "c++" : "c";
 			if (entry.contains("arguments")) {
 				entry["arguments"].push_back("--target=riscv32-none-elf");
+				entry["arguments"].push_back("-Wno-unknown-attributes");
 				for (const auto& include : systemIncludes.at(language)) { entry["arguments"].push_back("-isystem"); entry["arguments"].push_back(include); }
 			} else {
-				std::ostringstream extra; extra << " --target=riscv32-none-elf";
+				std::ostringstream extra; extra << " --target=riscv32-none-elf -Wno-unknown-attributes";
 				for (const auto& include : systemIncludes.at(language)) { extra << " -isystem " << std::quoted(include); }
 				entry["command"] = entry.at("command").get<std::string>() + extra.str();
 			}
@@ -457,11 +777,18 @@ struct Project {
 		const auto tidy = tool("clangTidy", "clang-tidy");
 		const auto database = Json::parse(readFile(build / "compile_commands.json"));
 		const auto analysis = data.value("analysis", Json::object());
-		std::vector<std::string> options{"-p=" + build.u8string(), "--extra-arg=--target=riscv32-none-elf", "--extra-arg=-isystem", "--extra-arg=" + (toolBin.parent_path() / "riscv-none-elf/include").generic_u8string(), "--checks=" + analysis.value("checks", "-*,clang-analyzer-*")};
+		const std::string triple = prefix.substr(0, prefix.size() - 1);
+		const std::string defaultChecks = "-*,clang-analyzer-*,-clang-analyzer-optin.core.FixedAddressDereference,-clang-analyzer-core.NullPointerArithm,-clang-analyzer-deadcode.DeadStores";
+		std::vector<std::string> options{
+			"-p=" + build.u8string(),
+			"--extra-arg=--target=riscv32-none-elf",
+			"--extra-arg=-Wno-unknown-attributes",
+			"--extra-arg=-isystem",
+			"--extra-arg=" + (toolBin.parent_path() / triple / "include").generic_u8string(),
+			"--checks=" + analysis.value("checks", defaultChecks)
+		};
 		if (analysis.value("warningsAsErrors", true)) { options.push_back("--warnings-as-errors=*"); }
-		// clang-tidy distributions may omit Clang resource headers. Use the selected GCC's
-		// matching builtin headers as an explicit cross-toolchain fallback, never host headers.
-		const auto gccLibraries = toolBin.parent_path() / "lib/gcc/riscv-none-elf";
+		const auto gccLibraries = toolBin.parent_path() / "lib/gcc" / triple;
 		std::vector<fs::path> gccVersions;
 		if (fs::is_directory(gccLibraries)) {
 			for (const auto& version : fs::directory_iterator(gccLibraries)) {
@@ -480,8 +807,8 @@ struct Project {
 			auto arguments = options;
 			arguments.insert(arguments.begin(), source.u8string());
 			if (source.extension() != ".c") {
-				const auto cppIncludes = toolBin.parent_path() / "riscv-none-elf/include/c++" / gccVersions.front().filename();
-				for (const auto& include : {cppIncludes, cppIncludes / "riscv-none-elf", cppIncludes / "backward"}) {
+				const auto cppIncludes = toolBin.parent_path() / triple / "include/c++" / gccVersions.front().filename();
+				for (const auto& include : {cppIncludes, cppIncludes / triple, cppIncludes / "backward"}) {
 					if (fs::is_directory(include)) {
 						arguments.push_back("--extra-arg=-isystem");
 						arguments.push_back("--extra-arg=" + include.generic_u8string());
@@ -494,63 +821,17 @@ struct Project {
 		if (analyzed == 0) { throw std::runtime_error("No C/C++ compilation units available for analysis"); }
 		return status;
 	}
-
-	std::vector<std::string> qemuArguments() const {
-		if (data.at("target").value("board", "") != "qemu-rv32-virt") { throw std::runtime_error("QEMU Run requires the qemu-rv32-virt target"); }
-		const auto memory = data.value("qemu", Json::object()).value("memoryMiB", 128u);
-		if (memory < 16 || memory > 2048) { throw std::runtime_error("Invalid QEMU memory size"); }
-		return {"-machine", "virt", "-cpu", "rv32", "-smp", "1", "-m", std::to_string(memory) + "M", "-bios", "none", "-kernel", (build / "Firmware.elf").u8string(), "-display", "none", "-monitor", "none", "-serial", "stdio"};
-	}
-
-	Json debugConfiguration() const {
-		qemuArguments();
-		const auto tools = data.value("tools", Json::object());
-		fs::path gdb;
-		if (!tools.value("gdb", "").empty()) { gdb = tool("gdb", ""); }
-		else {
-			try { gdb = compiler("gdb-py3"); }
-			catch (const std::runtime_error&) { gdb = compiler("gdb"); }
-		}
-		std::string output;
-		const int result = execute(gdb, {"--batch", "--nx", "-ex", "python import gdb.dap; print('RV_DAP_READY')"}, root, 15, true, {}, &output);
-		if (result != 0 || output.find("RV_DAP_READY") == std::string::npos) {
-			throw std::runtime_error("The selected GDB requires Python and gdb.dap support. Select the toolchain's gdb-py3 executable in tools.gdb.");
-		}
-		return {{"root", root.generic_u8string()}, {"gdb", gdb.generic_u8string()}, {"program", (build / "Firmware.elf").generic_u8string()}, {"buildDirectory", build.generic_u8string()}, {"stopAtMain", data.value("debug", Json::object()).value("stopAtMain", true)}};
-	}
-
-	int debugServer(unsigned port) const {
-		if (port < 1024 || port > 65535) { throw std::runtime_error("Invalid QEMU GDB port"); }
-		if (!fs::is_regular_file(build / "rv-project.success.json") || !fs::is_regular_file(build / "Firmware.elf")) { throw std::runtime_error("Build debug firmware before starting QEMU GDB"); }
-		auto arguments = qemuArguments();
-		arguments.insert(arguments.end(), {"-S", "-gdb", "tcp:127.0.0.1:" + std::to_string(port)});
-		writeFile(build / "qemu-debug.log", "");
-		return execute(tool("qemu", "qemu-system-riscv32"), arguments, root, 0, false, build / "qemu-debug.log", nullptr, true);
-	}
-
-	int run() const {
-		// Always rebuild so source edits and configuration changes cannot run stale firmware.
-		const int result = compile();
-		if (result != 0) { return result; }
-		writeFile(build / "qemu.log", "");
-		// The emulator owns the run lifetime. Forward its console directly, without test assertions or a deadline.
-		return execute(tool("qemu", "qemu-system-riscv32"), qemuArguments(), root, 0, false, build / "qemu.log", nullptr, true);
-	}
 };
 }
 
 int runMain(const std::vector<std::string>& arguments) {
+#ifndef _WIN32
+	std::signal(SIGTERM, [](int) { cancelled = 1; });
+#endif
 	try {
-		if (arguments.size() < 3 || arguments.size() > 4) { throw std::runtime_error("Usage: rv-project <validate|discover|configure|build|clean|analyze|run|debug-config|debug-build|debug-server> <project.rvprj> [port]"); }
+		if (arguments.size() != 3) { throw std::runtime_error("Usage: rv-project <validate|discover|configure|build|build-output|clean|analyze|language-config> <project.rvprj>"); }
 		const std::string action = arguments[1];
-		if (arguments.size() == 4 && action != "debug-server") { throw std::runtime_error("Unexpected port argument"); }
-		const Project project{fs::u8path(arguments[2]), action.rfind("debug-", 0) == 0};
-		if (action == "debug-config") { std::cout << "RV_DEBUG_CONFIG=" << project.debugConfiguration().dump() << std::endl; return 0; }
-		if (action == "debug-build") { return project.compile(); }
-		if (action == "debug-server") {
-			if (arguments.size() != 4 || !std::regex_match(arguments[3], std::regex("[0-9]{4,5}"))) { throw std::runtime_error("Specify a QEMU GDB port between 1024 and 65535"); }
-			return project.debugServer(static_cast<unsigned>(std::stoul(arguments[3])));
-		}
+		const Project project{fs::u8path(arguments[2])};
 		if (action == "language-config") {
 			const auto language = project.languageConfiguration();
 			std::cout << "RV_LANGUAGE_CONFIG=" << language.dump() << std::endl;
@@ -561,9 +842,15 @@ int runMain(const std::vector<std::string>& arguments) {
 			return 0;
 		}
 		if (action == "configure") { return project.configure(); }
-		if (action == "build") { return project.compile(); }
-		if (action == "analyze") { return project.analyze(); }
-		if (action == "run") { return project.run(); }
+		if (action == "build" || action == "build-output") { return project.compile(action == "build-output"); }
+		if (action == "analyze") {
+			const int result = project.analyze();
+			const auto marker = project.build / "rv-project.success.json";
+			if (result == 0 && fs::is_regular_file(marker) && Json::parse(readFile(marker)) == project.data && fs::is_regular_file(project.build / "Firmware.elf")) {
+				return project.memoryUsage();
+			}
+			return result;
+		}
 		if (action == "clean") {
 			fs::remove(project.build / "rv-project.success.json");
 			return execute(project.tool("cmake", "cmake"), {"--build", project.build.u8string(), "--target", "clean"}, project.root, 0, true, project.build / "build.log");

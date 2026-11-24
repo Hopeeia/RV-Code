@@ -26,6 +26,7 @@ export class ClickLinkMouseEvent {
 	public readonly hasSideBySideModifier: boolean;
 	public readonly isNoneOrSingleMouseDown: boolean;
 	public readonly isLeftClick: boolean;
+	public readonly isPlainLeftClick: boolean;
 	public readonly isMiddleClick: boolean;
 	public readonly isRightClick: boolean;
 
@@ -34,6 +35,8 @@ export class ClickLinkMouseEvent {
 	constructor(source: IEditorMouseEvent, opts: ClickLinkOptions) {
 		this.target = source.target;
 		this.isLeftClick = source.event.leftButton;
+		this.isPlainLeftClick = this.isLeftClick && source.event.detail <= 1
+			&& !source.event.ctrlKey && !source.event.metaKey && !source.event.altKey && !source.event.shiftKey;
 		this.isMiddleClick = source.event.middleButton;
 		this.isRightClick = source.event.rightButton;
 		this.mouseMiddleClickAction = opts.mouseMiddleClickAction;
@@ -113,6 +116,7 @@ function createOptions(multiCursorModifier: 'altKey' | 'ctrlKey' | 'metaKey', mo
 }
 
 export interface IClickLinkGestureOptions {
+	allowSingleClick?: boolean;
 	/**
 	 * Return 0 if the mouse event should not be considered.
 	 */
@@ -131,22 +135,24 @@ export class ClickLinkGesture extends Disposable {
 	public readonly onCancel: Event<void> = this._onCancel.event;
 
 	private readonly _editor: ICodeEditor;
+	private readonly _allowSingleClick: boolean;
 	private readonly _extractLineNumberFromMouseEvent: (e: ClickLinkMouseEvent) => number;
 	private _opts: ClickLinkOptions;
 
 	private _lastMouseMoveEvent: ClickLinkMouseEvent | null;
-	private _hasTriggerKeyOnMouseDown: boolean;
+	private _canTriggerOnMouseDown: boolean;
 	private _lineNumberOnMouseDown: number;
 
 	constructor(editor: ICodeEditor, opts?: IClickLinkGestureOptions) {
 		super();
 
 		this._editor = editor;
+		this._allowSingleClick = opts?.allowSingleClick ?? false;
 		this._extractLineNumberFromMouseEvent = opts?.extractLineNumberFromMouseEvent ?? ((e) => e.target.position ? e.target.position.lineNumber : 0);
 		this._opts = createOptions(this._editor.getOption(EditorOption.multiCursorModifier), this._editor.getOption(EditorOption.mouseMiddleClickAction));
 
 		this._lastMouseMoveEvent = null;
-		this._hasTriggerKeyOnMouseDown = false;
+		this._canTriggerOnMouseDown = false;
 		this._lineNumberOnMouseDown = 0;
 
 		this._register(this._editor.onDidChangeConfiguration((e) => {
@@ -157,7 +163,7 @@ export class ClickLinkGesture extends Disposable {
 				}
 				this._opts = newOpts;
 				this._lastMouseMoveEvent = null;
-				this._hasTriggerKeyOnMouseDown = false;
+				this._canTriggerOnMouseDown = false;
 				this._lineNumberOnMouseDown = 0;
 				this._onCancel.fire();
 			}
@@ -196,14 +202,14 @@ export class ClickLinkGesture extends Disposable {
 		// holding the mouse down and then while mouse is down start to press Ctrl/Cmd to start a copy operation and then
 		// release the mouse button without wanting to do the navigation.
 		// With this flag we prevent goto definition if the mouse was down before the trigger key was pressed.
-		this._hasTriggerKeyOnMouseDown = mouseEvent.hasTriggerModifier;
+		this._canTriggerOnMouseDown = mouseEvent.hasTriggerModifier || this._allowSingleClick && mouseEvent.isPlainLeftClick;
 		this._lineNumberOnMouseDown = this._extractLineNumberFromMouseEvent(mouseEvent);
 	}
 
 	private _onEditorMouseUp(mouseEvent: ClickLinkMouseEvent): void {
 		const currentLineNumber = this._extractLineNumberFromMouseEvent(mouseEvent);
 		const lineNumbersCorrect = !!this._lineNumberOnMouseDown && this._lineNumberOnMouseDown === currentLineNumber;
-		if (lineNumbersCorrect && (this._hasTriggerKeyOnMouseDown || (mouseEvent.isMiddleClick && mouseEvent.mouseMiddleClickAction === 'openLink'))) {
+		if (lineNumbersCorrect && (this._canTriggerOnMouseDown || (mouseEvent.isMiddleClick && mouseEvent.mouseMiddleClickAction === 'openLink'))) {
 			this._onExecute.fire(mouseEvent);
 		}
 	}
@@ -230,7 +236,7 @@ export class ClickLinkGesture extends Disposable {
 
 	private _resetHandler(): void {
 		this._lastMouseMoveEvent = null;
-		this._hasTriggerKeyOnMouseDown = false;
+		this._canTriggerOnMouseDown = false;
 		this._onCancel.fire();
 	}
 }

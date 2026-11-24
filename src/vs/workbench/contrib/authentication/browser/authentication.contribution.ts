@@ -9,6 +9,7 @@ import { registerAction2 } from '../../../../platform/actions/common/actions.js'
 import { CommandsRegistry } from '../../../../platform/commands/common/commands.js';
 import { IExtensionManifest } from '../../../../platform/extensions/common/extensions.js';
 import { SyncDescriptor } from '../../../../platform/instantiation/common/descriptors.js';
+import { IProductService } from '../../../../platform/product/common/productService.js';
 import { Registry } from '../../../../platform/registry/common/platform.js';
 import { IWorkbenchContribution, WorkbenchPhase, registerWorkbenchContribution2 } from '../../../common/contributions.js';
 import { SignOutOfAccountAction } from './actions/signOutOfAccountAction.js';
@@ -79,12 +80,14 @@ const extensionFeature = Registry.as<IExtensionFeaturesRegistry>(Extensions.Exte
 class AuthenticationContribution extends Disposable implements IWorkbenchContribution {
 	static ID = 'workbench.contrib.authentication';
 
-	constructor() {
+	constructor(@IProductService productService: IProductService) {
 		super();
 		this._register(codeExchangeProxyCommand);
 		this._register(extensionFeature);
 
-		this._registerActions();
+		if (!productService.disableWorkbenchAccounts) {
+			this._registerActions();
+		}
 	}
 
 	private _registerActions(): void {

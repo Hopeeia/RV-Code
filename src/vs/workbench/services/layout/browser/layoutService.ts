@@ -21,6 +21,7 @@ export const IWorkbenchLayoutService = refineServiceDecorator<ILayoutService, IW
 export const enum Parts {
 	TITLEBAR_PART = 'workbench.parts.titlebar',
 	BANNER_PART = 'workbench.parts.banner',
+	RV_PROJECT_TOOLBAR_PART = 'workbench.parts.rvProjectToolbar',
 	ACTIVITYBAR_PART = 'workbench.parts.activitybar',
 	SIDEBAR_PART = 'workbench.parts.sidebar',
 	PANEL_PART = 'workbench.parts.panel',
@@ -163,10 +164,12 @@ export function positionToString(position: Position): string {
 
 /**
  * Whether the floating cards sit against the top window edge and take the density-specific
- * outer gutter. Both grid rows above the middle section (title bar and banner) must be hidden.
+ * outer gutter. All grid rows above the middle section must be hidden.
  */
 export function isFloatingTopEdgeExposed(layoutService: IWorkbenchLayoutService, targetWindow: Window): boolean {
-	return !layoutService.isVisible(Parts.TITLEBAR_PART, targetWindow) && !layoutService.isVisible(Parts.BANNER_PART);
+	return !layoutService.isVisible(Parts.TITLEBAR_PART, targetWindow) &&
+		!layoutService.isVisible(Parts.BANNER_PART) &&
+		(targetWindow !== mainWindow || !layoutService.isVisible(Parts.RV_PROJECT_TOOLBAR_PART));
 }
 
 /**

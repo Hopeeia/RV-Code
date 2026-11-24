@@ -279,6 +279,9 @@ export interface IProductConfiguration {
 	readonly commonlyUsedSettings?: string[];
 	readonly aiGeneratedWorkspaceTrust?: IAiGeneratedWorkspaceTrust;
 
+	readonly disableWorkbenchAccounts?: boolean;
+	readonly disableBuiltInChat?: boolean;
+	readonly excludedExtensionIds?: readonly string[];
 	readonly defaultChatAgent: IDefaultChatAgent;
 	readonly chatParticipantRegistry?: string;
 	readonly chatSessionRecommendations?: IChatSessionRecommendation[];

@@ -16,3 +16,11 @@
 .monaco-workbench .part.panel > .content .pane-body.output-view .sticky-widget {
 	background-color: var(--vscode-outputViewStickyScroll-background, var(--vscode-panel-background));
 }
+
+.monaco-workbench .output-view .monaco-editor .detected-link {
+	cursor: pointer;
+}
+
+.monaco-workbench .output-view .monaco-editor .detected-link:hover {
+	color: var(--vscode-editorLink-activeForeground) !important;
+}

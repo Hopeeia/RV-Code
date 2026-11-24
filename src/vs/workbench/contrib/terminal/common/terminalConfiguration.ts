@@ -565,7 +565,7 @@ export const terminalConfiguration: IStringDictionary<IConfigurationPropertySche
 	[TerminalSettingId.EnablePersistentSessions]: {
 		description: localize('terminal.integrated.enablePersistentSessions', "Persist terminal sessions/history for the workspace across window reloads."),
 		type: 'boolean',
-		default: true
+		default: false
 	},
 	[TerminalSettingId.PersistentSessionReviveProcess]: {
 		markdownDescription: localize('terminal.integrated.persistentSessionReviveProcess', "When the terminal process must be shut down (for example on window or application close), this determines when the previous terminal session contents/history should be restored and processes be recreated when the workspace is next opened.\n\nCaveats:\n\n- Restoring of the process current working directory depends on whether it is supported by the shell.\n- Time to persist the session during shutdown is limited, so it may be aborted when using high-latency remote connections."),
@@ -587,7 +587,7 @@ export const terminalConfiguration: IStringDictionary<IConfigurationPropertySche
 			localize('hideOnStartup.whenEmpty', "Only hide the terminal when there are no persistent sessions restored."),
 			localize('hideOnStartup.always', "Always hide the terminal, even when there are persistent sessions restored.")
 		],
-		default: 'never',
+		default: 'always',
 	},
 	[TerminalSettingId.HideOnLastClosed]: {
 		description: localize('terminal.integrated.hideOnLastClosed', "Whether to hide the terminal view when the last terminal is closed. This will only happen when the terminal is the only visible view in the view container."),

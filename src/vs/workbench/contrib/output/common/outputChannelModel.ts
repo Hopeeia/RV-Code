@@ -21,10 +21,11 @@ import { Range } from '../../../../editor/common/core/range.js';
 import { VSBuffer } from '../../../../base/common/buffer.js';
 import { ILogger, ILoggerService, ILogService, LogLevel } from '../../../../platform/log/common/log.js';
 import { CancellationToken, CancellationTokenSource } from '../../../../base/common/cancellation.js';
-import { ILogEntry, IOutputContentSource, LOG_MIME, OutputChannelUpdateMode } from '../../../services/output/common/output.js';
+import { ANSI_OUTPUT_MODE_ID, ILogEntry, IOutputContentSource, LOG_MIME, OutputChannelUpdateMode } from '../../../services/output/common/output.js';
 import { isCancellationError } from '../../../../base/common/errors.js';
 import { TextModel } from '../../../../editor/common/model/textModel.js';
 import { binarySearch, sortedDiff } from '../../../../base/common/arrays.js';
+import { AnsiOutput } from './ansiOutput.js';
 
 const LOG_ENTRY_REGEX = /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3})\s(\[(info|trace|debug|error|warning)\])\s(\[(.*?)\])?/;
 
@@ -476,6 +477,8 @@ export abstract class AbstractFileOutputChannelModel extends Disposable implemen
 	private readonly modelUpdateCancellationSource = this._register(new MutableDisposable<CancellationTokenSource>());
 	private readonly appendThrottler = this._register(new ThrottledDelayer(300));
 	private replacePromise: Promise<void> | undefined;
+	private readonly ansiOutput: AnsiOutput | undefined;
+	private ansiDecorations: string[] = [];
 
 	abstract readonly source: IOutputContentSource | ReadonlyArray<IOutputContentSource>;
 
@@ -487,6 +490,7 @@ export abstract class AbstractFileOutputChannelModel extends Disposable implemen
 		@IEditorWorkerService private readonly editorWorkerService: IEditorWorkerService,
 	) {
 		super();
+		this.ansiOutput = language.languageId === ANSI_OUTPUT_MODE_ID ? new AnsiOutput() : undefined;
 	}
 
 	async loadModel(): Promise<ITextModel> {
@@ -502,6 +506,8 @@ export abstract class AbstractFileOutputChannelModel extends Disposable implemen
 				this.outputContentProvider.watch();
 				this.modelDisposable.value.add(toDisposable(() => this.outputContentProvider.unwatch()));
 				this.modelDisposable.value.add(this.model.onWillDispose(() => {
+					this.ansiOutput?.reset();
+					this.ansiDecorations = [];
 					this.outputContentProvider.reset();
 					this.modelDisposable.value = undefined;
 					this.cancelModelUpdate();
@@ -554,6 +560,10 @@ export abstract class AbstractFileOutputChannelModel extends Disposable implemen
 	}
 
 	private clearContent(model: ITextModel): void {
+		if (this.ansiOutput) {
+			this.ansiOutput.reset();
+			this.ansiDecorations = model.deltaDecorations(this.ansiDecorations, []);
+		}
 		model.applyEdits([EditOperation.delete(model.getFullModelRange())]);
 		this.modelUpdateInProgress = false;
 	}
@@ -594,8 +604,14 @@ export abstract class AbstractFileOutputChannelModel extends Disposable implemen
 
 	private doAppendContent(model: ITextModel, content: string): void {
 		const lastLine = model.getLineCount();
-		const lastLineMaxColumn = model.getLineMaxColumn(lastLine);
-		model.applyEdits([EditOperation.insert(new Position(lastLine, lastLineMaxColumn), content)]);
+		const position = new Position(lastLine, model.getLineMaxColumn(lastLine));
+		const ansi = this.ansiOutput?.parse(content, position);
+		model.applyEdits([EditOperation.insert(position, ansi?.text ?? content)]);
+		if (ansi?.decorations.length) {
+			for (const id of model.deltaDecorations([], ansi.decorations)) {
+				this.ansiDecorations.push(id);
+			}
+		}
 	}
 
 	private async replaceContent(model: ITextModel, token: CancellationToken): Promise<void> {
@@ -603,6 +619,12 @@ export abstract class AbstractFileOutputChannelModel extends Disposable implemen
 		const { content, consume } = await this.outputContentProvider.getContent();
 		/* Abort if operation is cancelled */
 		if (token.isCancellationRequested) {
+			return;
+		}
+		if (this.ansiOutput) {
+			consume();
+			this.clearContent(model);
+			this.doAppendContent(model, content);
 			return;
 		}
 

@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 import './output.css';
 import * as nls from '../../../../nls.js';
-import { ICodeEditor } from '../../../../editor/browser/editorBrowser.js';
+import { ICodeEditor, MouseTargetType } from '../../../../editor/browser/editorBrowser.js';
 import { IEditorOptions as ICodeEditorOptions } from '../../../../editor/common/config/editorOptions.js';
 import { ITelemetryService } from '../../../../platform/telemetry/common/telemetry.js';
 import { IStorageService, StorageScope, StorageTarget } from '../../../../platform/storage/common/storage.js';
@@ -13,7 +13,7 @@ import { IInstantiationService } from '../../../../platform/instantiation/common
 import { IContextKeyService, IContextKey, ContextKeyExpr } from '../../../../platform/contextkey/common/contextkey.js';
 import { IEditorOpenContext } from '../../../common/editor.js';
 import { AbstractTextResourceEditor } from '../../../browser/parts/editor/textResourceEditor.js';
-import { OUTPUT_VIEW_ID, CONTEXT_IN_OUTPUT, IOutputChannel, CONTEXT_OUTPUT_SCROLL_LOCK, IOutputService, IOutputViewFilters, OUTPUT_FILTER_FOCUS_CONTEXT, ILogEntry, HIDE_CATEGORY_FILTER_CONTEXT } from '../../../services/output/common/output.js';
+import { ANSI_OUTPUT_MODE_ID, OUTPUT_VIEW_ID, CONTEXT_IN_OUTPUT, IOutputChannel, CONTEXT_OUTPUT_SCROLL_LOCK, IOutputService, IOutputViewFilters, OUTPUT_FILTER_FOCUS_CONTEXT, ILogEntry, HIDE_CATEGORY_FILTER_CONTEXT } from '../../../services/output/common/output.js';
 import { IThemeService } from '../../../../platform/theme/common/themeService.js';
 import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
 import { IEditorGroupsService } from '../../../services/editor/common/editorGroupsService.js';
@@ -25,7 +25,7 @@ import { IKeybindingService } from '../../../../platform/keybinding/common/keybi
 import { IContextMenuService } from '../../../../platform/contextview/browser/contextView.js';
 import { IViewDescriptorService } from '../../../common/views.js';
 import { TextResourceEditorInput } from '../../../common/editor/textResourceEditorInput.js';
-import { IOpenerService } from '../../../../platform/opener/common/opener.js';
+import { extractSelection, IOpenerService } from '../../../../platform/opener/common/opener.js';
 import { Dimension } from '../../../../base/browser/dom.js';
 import { ITextEditorOptions } from '../../../../platform/editor/common/editor.js';
 import { CancelablePromise, createCancelablePromise } from '../../../../base/common/async.js';
@@ -43,6 +43,10 @@ import { ICodeEditorWidgetOptions } from '../../../../editor/browser/widget/code
 import { IEditorContribution, IEditorDecorationsCollection } from '../../../../editor/common/editorCommon.js';
 import { IModelDeltaDecoration, ITextModel } from '../../../../editor/common/model.js';
 import { Range } from '../../../../editor/common/core/range.js';
+import { URI } from '../../../../base/common/uri.js';
+import { Schemas } from '../../../../base/common/network.js';
+import { ClickLinkGesture } from '../../../../editor/contrib/gotoSymbol/browser/link/clickLinkGesture.js';
+import { LinkDetector } from '../../../../editor/contrib/links/browser/links.js';
 import { FindDecorations } from '../../../../editor/contrib/find/browser/findDecorations.js';
 import { Memento } from '../../../common/memento.js';
 import { Markers } from '../../markers/common/markers.js';
@@ -332,6 +336,24 @@ export class OutputEditor extends AbstractTextResourceEditor {
 		parent.setAttribute('role', 'document');
 
 		super.createEditor(parent);
+
+		const editor = this.getControl();
+		if (editor) {
+			const gesture = this._register(new ClickLinkGesture(editor, {
+				allowSingleClick: true,
+				extractLineNumberFromMouseEvent: event => event.isPlainLeftClick && event.target.type === MouseTargetType.CONTENT_TEXT ? event.target.position.lineNumber : 0
+			}));
+			this._register(gesture.onExecute(event => {
+				if (editor.getModel()?.getLanguageId() !== ANSI_OUTPUT_MODE_ID || !editor.getSelection()?.isEmpty()) { return; }
+				const detector = LinkDetector.get(editor);
+				const link = detector?.getLinkOccurrence(event.target.position);
+				if (!detector || !link?.link.url) { return; }
+				const uri = URI.isUri(link.link.url) ? link.link.url : URI.parse(link.link.url);
+				if (uri.scheme === Schemas.file && extractSelection(uri).selection) {
+					detector.openLinkOccurrence(link, false, true);
+				}
+			}));
+		}
 
 		const scopedContextKeyService = this.scopedContextKeyService;
 		if (scopedContextKeyService) {

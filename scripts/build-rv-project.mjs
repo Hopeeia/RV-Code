@@ -6,7 +6,9 @@ import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 
+const require = createRequire(import.meta.url);
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const cmake = process.env.RVCODE_CMAKE || 'cmake';
 const run = (program, args) => {
@@ -14,6 +16,49 @@ const run = (program, args) => {
 	if (result.error) { throw result.error; }
 	if (result.status !== 0) { process.exit(result.status ?? 1); }
 };
+
+function compileTsProject(tsconfigDir) {
+	const tscCandidates = [
+		path.join(root, 'node_modules/typescript/bin/tsc6'),
+		path.join(root, 'node_modules/typescript/bin/tsc'),
+		path.join(root, 'extensions/node_modules/typescript/bin/tsc')
+	];
+	const foundTsc = tscCandidates.find(candidate => fs.existsSync(candidate));
+	if (foundTsc) {
+		run(process.execPath, [foundTsc, '-p', tsconfigDir]);
+		return;
+	}
+	const tsLibPath = [
+		path.join(root, 'extensions/node_modules/typescript/lib/typescript.js'),
+		path.join(root, 'node_modules/typescript/lib/typescript.js')
+	].find(candidate => fs.existsSync(candidate));
+	if (!tsLibPath) {
+		throw new Error('Cannot locate TypeScript compiler in node_modules or extensions/node_modules');
+	}
+	const ts = require(tsLibPath);
+	const configFilePath = path.join(root, tsconfigDir, 'tsconfig.json');
+	const readResult = ts.readConfigFile(configFilePath, ts.sys.readFile);
+	if (readResult.error) {
+		throw new Error(ts.flattenDiagnosticMessageText(readResult.error.messageText, '\n'));
+	}
+	const parsed = ts.parseJsonConfigFileContent(readResult.config, ts.sys, path.dirname(configFilePath));
+	const program = ts.createProgram(parsed.fileNames, parsed.options);
+	const emitResult = program.emit();
+	const diagnostics = ts.getPreEmitDiagnostics(program).concat(emitResult.diagnostics);
+	for (const diagnostic of diagnostics) {
+		const message = ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n');
+		if (diagnostic.file && diagnostic.start !== undefined) {
+			const { line, character } = diagnostic.file.getLineAndCharacterOfPosition(diagnostic.start);
+			console.error(`${diagnostic.file.fileName}(${line + 1},${character + 1}): error TS${diagnostic.code}: ${message}`);
+		} else {
+			console.error(`error TS${diagnostic.code}: ${message}`);
+		}
+	}
+	if (emitResult.emitSkipped || diagnostics.some(d => d.category === ts.DiagnosticCategory.Error)) {
+		process.exit(1);
+	}
+}
+
 run(cmake, ['-S', 'native/rv-project', '-B', '.build/rv-project']);
 run(cmake, ['--build', '.build/rv-project', '--config', 'Release', '--parallel']);
 fs.copyFileSync(path.join(root, 'native/rv-project/third_party/LICENSE.txt'), path.join(root, 'extensions/rv-project/bin/LICENSE.nlohmann-json.txt'));
@@ -29,4 +74,4 @@ if (fs.existsSync(languageTools)) {
 		fs.writeFileSync(marker, distribution);
 	}
 }
-run(process.execPath, ['node_modules/typescript/bin/tsc6', '-p', 'extensions/rv-project']);
+compileTsProject('extensions/rv-project');

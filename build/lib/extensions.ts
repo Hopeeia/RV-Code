@@ -155,7 +155,8 @@ function fromLocalEsbuild(extensionPath: string, esbuildConfigFileName: string):
 	// Extensions built with esbuild can still externalize runtime dependencies.
 	// Ensure those externals are included in the packaged built-in extension.
 	const packagedDependenciesByExtension: Record<string, string[]> = {
-		'git': ['@vscode/fs-copyfile']
+		'git': ['@vscode/fs-copyfile'],
+		'rv-project': ['@serialport/bindings-cpp', '@serialport/bindings-interface', '@serialport/parser-readline', '@serialport/parser-delimiter', 'debug', 'ms', 'node-gyp-build']
 	};
 	const packagedDependencies = packagedDependenciesByExtension[extensionName] ?? [];
 

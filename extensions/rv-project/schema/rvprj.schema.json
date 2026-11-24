@@ -7,8 +7,8 @@
 		"schemaVersion": { "const": 1 },
 		"name": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$" },
 		"target": { "type": "object", "required": ["board", "arch", "abi"], "properties": {
-			"board": { "type": "string", "default": "qemu-rv32-virt" },
-			"arch": { "type": "string", "pattern": "^[A-Za-z0-9_]+$", "default": "rv32imac_zicsr" },
+			"board": { "type": "string", "default": "CH32X035F8U6" },
+			"arch": { "type": "string", "pattern": "^[A-Za-z0-9_]+$", "default": "rv32imac" },
 			"abi": { "type": "string", "pattern": "^[A-Za-z0-9_]+$", "default": "ilp32" }
 		} },
 		"toolchain": { "type": "object", "required": ["root"], "properties": {
@@ -17,7 +17,7 @@
 		} },
 		"tools": { "type": "object", "properties": {
 			"cmake": { "type": "string" }, "ninja": { "type": "string" }, "make": { "type": "string" },
-			"clangTidy": { "type": "string" }, "qemu": { "type": "string" }, "clangd": { "type": "string" }, "gdb": { "type": "string", "description": "GDB with Python/DAP support. Empty uses the selected toolchain's gdb-py3, then gdb." }
+			"clangTidy": { "type": "string" }, "clangd": { "type": "string" }
 		} },
 		"build": { "type": "object", "required": ["directory", "type", "generator"], "properties": {
 			"directory": { "type": "string", "minLength": 1, "description": "A subdirectory of the project, relative to the .rvprj file." },
@@ -25,6 +25,8 @@
 			"generator": { "enum": ["Ninja", "MinGW Makefiles", "Unix Makefiles"] }
 		} },
 		"files": { "type": "object", "required": ["sourceDirectories"], "properties": {
+			"autoInclude": { "type": "boolean", "default": true, "description": "Automatically include folders and source/header files under the project root." },
+			"startupFile": { "type": "string", "description": "Explicit startup assembly file path relative to the project root." },
 			"sourceDirectories": { "type": "array", "minItems": 1, "items": { "type": "string" } },
 			"includeDirectories": { "type": "array", "items": { "type": "string" } },
 			"exclude": { "type": "array", "items": { "type": "string" }, "description": "Exact file/directory paths, not glob patterns." }
@@ -32,13 +34,135 @@
 		"linker": { "type": "object", "required": ["script"], "properties": { "script": { "type": "string", "minLength": 1 } } },
 		"language": { "type": "object", "properties": { "cStandard": { "enum": [90, 99, 11, 17, 23] }, "cppStandard": { "enum": [11, 14, 17, 20, 23] } } },
 		"defines": { "type": "array", "items": { "type": "string" } },
-		"analysis": { "type": "object", "properties": { "checks": { "type": "string", "default": "-*,clang-analyzer-*" }, "warningsAsErrors": { "type": "boolean", "default": true } } },
-		"debug": { "type": "object", "properties": {
-			"buildDirectory": { "type": "string", "default": "Build/GDB", "description": "Separate Debug build directory inside the project." },
-			"stopAtMain": { "type": "boolean", "default": true }
+		"download": { "type": "object", "properties": {
+			"speed": { "enum": ["low", "medium", "high"], "default": "high" },
+			"erase": { "type": "boolean", "default": false, "description": "Erase the entire code flash before programming." },
+			"runAfterFlash": { "type": "boolean", "default": true, "description": "Reset and run after a standalone download." }
 		} },
-		"qemu": { "type": "object", "properties": {
-			"memoryMiB": { "type": "integer", "minimum": 16, "maximum": 2048 }
-		} }
+		"debug": { "type": "object", "properties": {
+			"speed": { "enum": ["low", "medium", "high"], "default": "high" },
+			"downloadBeforeDebug": { "type": "boolean", "default": true, "description": "Build and program the project before attaching." },
+			"resetOnAttach": { "type": "boolean", "default": true, "description": "Reset and halt at the reset vector on the initial attach." },
+			"connectUnderReset": { "type": "boolean", "default": false, "description": "Connect while holding NRST low." }
+		} },
+		"analysis": { "type": "object", "properties": { "checks": { "type": "string", "default": "-*,clang-analyzer-*,-clang-analyzer-optin.core.FixedAddressDereference,-clang-analyzer-core.NullPointerArithm,-clang-analyzer-deadcode.DeadStores" }, "warningsAsErrors": { "type": "boolean", "default": true } } },
+		"buildSettings": {
+			"type": "object",
+			"description": "MounRiver Studio style C/C++ Tool Settings (Target Processor, Optimization, Warnings, Debugging, Assembler, C Compiler, Linker, Flash Image, Listing).",
+			"properties": {
+				"targetProcessor": {
+					"type": "object",
+					"properties": {
+						"codeModel": { "type": "string", "default": "default" },
+						"smallDataLimit": { "type": "integer", "default": 8 },
+						"saveRestore": { "type": "boolean", "default": false },
+						"otherTargetFlags": { "type": "string", "default": "" }
+					}
+				},
+				"optimization": {
+					"type": "object",
+					"properties": {
+						"level": { "type": "string", "default": "-Os" },
+						"messageLength": { "type": "boolean", "default": true },
+						"signedChar": { "type": "boolean", "default": true },
+						"functionSections": { "type": "boolean", "default": true },
+						"dataSections": { "type": "boolean", "default": true },
+						"noCommon": { "type": "boolean", "default": true },
+						"noInlineFunctions": { "type": "boolean", "default": false },
+						"freestanding": { "type": "boolean", "default": false },
+						"noBuiltin": { "type": "boolean", "default": false },
+						"singlePrecisionConstant": { "type": "boolean", "default": false },
+						"pic": { "type": "boolean", "default": false },
+						"lto": { "type": "boolean", "default": false },
+						"noMoveLoopInvariants": { "type": "boolean", "default": false },
+						"highcodeGenSectionName": { "type": "boolean", "default": false },
+						"wchSoftLib": { "type": "boolean", "default": false },
+						"pipe": { "type": "boolean", "default": false },
+						"noShowCaret": { "type": "boolean", "default": false },
+						"otherFlags": { "type": "string", "default": "" }
+					}
+				},
+				"warnings": {
+					"type": "object",
+					"properties": {
+						"allWarnings": { "type": "boolean", "default": true },
+						"extraWarnings": { "type": "boolean", "default": false },
+						"unusedWarning": { "type": "boolean", "default": false },
+						"uninitializedWarning": { "type": "boolean", "default": false },
+						"missingDeclarations": { "type": "boolean", "default": false },
+						"pointerArith": { "type": "boolean", "default": false },
+						"shadow": { "type": "boolean", "default": false },
+						"pedantic": { "type": "boolean", "default": false },
+						"warningsAsErrors": { "type": "boolean", "default": false },
+						"inhibitAllWarnings": { "type": "boolean", "default": false },
+						"otherFlags": { "type": "string", "default": "" }
+					}
+				},
+				"debugging": {
+					"type": "object",
+					"properties": {
+						"level": { "type": "string", "default": "-g" },
+						"format": { "type": "string", "default": "default" },
+						"otherFlags": { "type": "string", "default": "" }
+					}
+				},
+				"assembler": {
+					"type": "object",
+					"properties": {
+						"defines": { "type": "array", "items": { "type": "string" } },
+						"includeDirectories": { "type": "array", "items": { "type": "string" } },
+						"otherFlags": { "type": "string", "default": "" }
+					}
+				},
+				"cCompiler": {
+					"type": "object",
+					"properties": {
+						"gnuExtensions": { "type": "boolean", "default": true },
+						"otherFlags": { "type": "string", "default": "" }
+					}
+				},
+				"linker": {
+					"type": "object",
+					"properties": {
+						"nostartfiles": { "type": "boolean", "default": true },
+						"nodefaultlibs": { "type": "boolean", "default": false },
+						"nostdlib": { "type": "boolean", "default": false },
+						"gcSections": { "type": "boolean", "default": true },
+						"printGcSections": { "type": "boolean", "default": false },
+						"libraries": { "type": "array", "items": { "type": "string" } },
+						"libraryPaths": { "type": "array", "items": { "type": "string" } },
+						"linkerFlags": { "type": "array", "items": { "type": "string" } },
+						"otherObjects": { "type": "array", "items": { "type": "string" } },
+						"crossReference": { "type": "boolean", "default": false },
+						"printMap": { "type": "boolean", "default": false },
+						"useNewlibNano": { "type": "boolean", "default": true },
+						"printfFloat": { "type": "boolean", "default": false },
+						"scanfFloat": { "type": "boolean", "default": false },
+						"useNosys": { "type": "boolean", "default": true },
+						"verbose": { "type": "boolean", "default": false },
+						"printMemoryUsage": { "type": "boolean", "default": false },
+						"otherFlags": { "type": "string", "default": "" }
+					}
+				},
+				"flashImage": {
+					"type": "object",
+					"properties": {
+						"format": { "type": "string", "default": "ihex" }
+					}
+				},
+				"listing": {
+					"type": "object",
+					"properties": {
+						"enabled": { "type": "boolean", "default": false },
+						"allHeaders": { "type": "boolean", "default": true },
+						"demangle": { "type": "boolean", "default": true },
+						"disassemble": { "type": "boolean", "default": true },
+						"source": { "type": "boolean", "default": false },
+						"lineNumbers": { "type": "boolean", "default": false },
+						"wide": { "type": "boolean", "default": false }
+					}
+				}
+			}
+		}
 	}
 }

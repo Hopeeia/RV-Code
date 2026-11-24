@@ -1,6 +1,18 @@
 {
-	"resolvedOn": "2026-11-05",
+	"resolvedOn": "2026-11-24",
 	"platform": "win32-x64",
+	"wlink": {
+		"version": "nightly-20261112",
+		"distribution": "wlink-win-x64",
+		"url": "https://github.com/ch32-rs/wlink/releases/download/nightly/wlink-win-x64.zip",
+		"sha256": "c0567b920dda81c6b59f087e4a489f481bd92ee104a9191e976f7a7adb27ad0c"
+	},
+	"ch32rv": {
+		"version": "0.33.0",
+		"distribution": "ch32rv-0.33.0-x86_64-pc-windows-msvc",
+		"url": "https://github.com/ch32-riscv-ug/ch32rv/releases/download/v0.33.0/ch32rv-0.33.0-x86_64-pc-windows-msvc.zip",
+		"sha256": "cc34dabf0239f64f15e78e5e55ede692ce3c54706eb2a8a4ba9fa3a7b1f6b19f"
+	},
 	"clangd": {
 		"version": "23.1.0",
 		"url": "https://github.com/clangd/clangd/releases/download/23.1.0/clangd-windows-23.1.0.zip",
@@ -21,11 +33,6 @@
 		"distribution": "xpack-windows-build-tools-4.4.1-3",
 		"url": "https://github.com/xpack-dev-tools/windows-build-tools-xpack/releases/download/v4.4.1-3/xpack-windows-build-tools-4.4.1-3-win32-x64.zip",
 		"sha256": "113d4dfdbbc56dc9b865c9f75d38cd0da82f0d7094187e6f7a803fe6eef1d218"
-	},
-	"qemu": {
-		"version": "11.1.0",
-		"url": "https://qemu.weilnetz.de/w64/2026/qemu-w64-setup-20260811.exe",
-		"sha512": "5bcf9eed634e8575a37b74f445af41a2fe4106da512d0c30c368301d4c105037fdfab40a5287367a28a957624cddebbc8c07e16c88ab6634f554cdf3d16bf543"
 	},
 	"crossToolchain": {
 		"distribution": "xpack-riscv-none-elf-gcc-15.2.0-1",

@@ -1,1 +1,7 @@
-<svg id="Layer_1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><style>.st0{fill:#f6f6f6;fill-opacity:0}.st1{fill:#fff}.st2{fill:#167abf}</style><path class="st0" d="M1024 1024H0V0h1024v1024z"/><path class="st1" d="M1024 85.333v853.333H0V85.333h1024z"/><path class="st2" d="M0 85.333h298.667v853.333H0V85.333zm1024 0v853.333H384V85.333h640zm-554.667 160h341.333v-64H469.333v64zm341.334 533.334H469.333v64h341.333l.001-64zm128-149.334H597.333v64h341.333l.001-64zm0-149.333H597.333v64h341.333l.001-64zm0-149.333H597.333v64h341.333l.001-64z"/></svg>
+<svg viewBox="0 0 128 128" xmlns="http://www.w3.org/2000/svg">
+  <rect x="6" y="6" width="116" height="116" rx="28" fill="#1A1B1E" stroke="#2C2E33" stroke-width="2"/>
+  <circle cx="30" cy="30" r="6" fill="#F97316"/>
+  <path d="M30 84V44H49C56.8 44 61.2 48.2 61.2 55C61.2 60.2 58.2 63.8 53 65.2L62.5 84H52.8L44.2 66.6H39.2V84H30ZM39.2 59.2H47.8C50.8 59.2 52.4 57.6 52.4 55C52.4 52.4 50.8 51 47.8 51H39.2V59.2Z" fill="#E4E4E7"/>
+  <path d="M64 44H73.6L81.2 71.5L88.8 44H98.2L85.8 84H76.4L64 44Z" fill="#E4E4E7"/>
+  <rect x="30" y="95" width="68" height="3.5" rx="1.75" fill="#3F3F46"/>
+</svg>

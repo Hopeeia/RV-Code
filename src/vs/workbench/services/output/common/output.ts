@@ -22,6 +22,8 @@ export const OUTPUT_MIME = 'text/x-code-output';
  */
 export const OUTPUT_MODE_ID = 'Log';
 
+export const ANSI_OUTPUT_MODE_ID = 'ansi-output';
+
 /**
  * Mime type used by the log output editor.
  */

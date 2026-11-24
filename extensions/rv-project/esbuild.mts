@@ -11,6 +11,7 @@ run({
 	entryPoints: { extension: path.join(import.meta.dirname, 'src', 'extension.ts') },
 	srcDir: path.join(import.meta.dirname, 'src'),
 	outdir: path.join(import.meta.dirname, 'out'),
+	additionalOptions: { external: ['vscode', '@serialport/bindings-cpp'] },
 	beforeBuild: () => {
 		const result = spawnSync(process.execPath, [path.join(import.meta.dirname, '../../scripts/build-rv-project.mjs')], { stdio: 'inherit', shell: false });
 		if (result.status !== 0) { throw new Error('Failed to build the RV-Code native core.'); }

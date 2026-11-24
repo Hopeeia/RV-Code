@@ -1,18 +1,666 @@
-/* Copyright (c) Microsoft Corporation. All rights reserved. Licensed under the MIT License. */
-body { max-width: 880px; margin: 0 auto; padding: 32px; color: var(--vscode-foreground); font-family: var(--vscode-font-family); }
-header { margin-bottom: 24px; }
-.eyebrow { color: var(--vscode-descriptionForeground); font-size: 11px; letter-spacing: 0.1em; }
-h1 { font-weight: 500; margin: 8px 0; }
-header p { line-height: 1.6; }
-nav { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 32px; }
-button { padding: 8px 12px; border: 1px solid var(--vscode-button-border, transparent); border-radius: 4px; background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); cursor: pointer; font: inherit; }
-button[data-action=build] { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
-button:hover { background: var(--vscode-button-secondaryHoverBackground); }
-button[data-action=build]:hover { background: var(--vscode-button-hoverBackground); }
-form { display: flex; flex-direction: column; gap: 8px; }
-label { margin-top: 12px; }
-input, textarea { box-sizing: border-box; width: 100%; border: 1px solid var(--vscode-input-border, transparent); border-radius: 2px; padding: 8px; font-family: var(--vscode-editor-font-family); font-size: var(--vscode-editor-font-size); color: var(--vscode-input-foreground); background: var(--vscode-input-background); }
-textarea { resize: vertical; }
-form button { align-self: flex-start; }
-input:focus, textarea:focus, button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
-#status { color: var(--vscode-descriptionForeground); }
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+:root {
+	--mrs-bg: var(--vscode-editor-background, #1e1e1e);
+	--mrs-panel: var(--vscode-sideBar-background, #252526);
+	--mrs-surface: var(--vscode-editorWidget-background, rgba(128, 128, 128, 0.08));
+	--mrs-border: var(--vscode-panel-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.25)));
+	--mrs-fg: var(--vscode-foreground, #cccccc);
+	--mrs-muted: var(--vscode-descriptionForeground, #8a8a8a);
+	--mrs-accent: var(--vscode-textLink-foreground, var(--vscode-button-background, #0078d4));
+	--mrs-blue: var(--vscode-button-background, #0078d4);
+	--mrs-blue-hover: var(--vscode-button-hoverBackground, #106ebe);
+	--mrs-blue-fg: var(--vscode-button-foreground, #ffffff);
+	--mrs-hover-bg: var(--vscode-list-hoverBackground, rgba(128, 128, 128, 0.12));
+	--mrs-select-bg: var(--vscode-list-activeSelectionBackground, #094771);
+	--mrs-select-fg: var(--vscode-list-activeSelectionForeground, #ffffff);
+	--mrs-input-bg: var(--vscode-input-background, #3c3c3c);
+	--mrs-input-fg: var(--vscode-input-foreground, #cccccc);
+	--mrs-input-border: var(--vscode-input-border, rgba(128, 128, 128, 0.35));
+	--mrs-dropdown-bg: var(--vscode-dropdown-background, var(--mrs-input-bg));
+	--mrs-dropdown-fg: var(--vscode-dropdown-foreground, var(--mrs-input-fg));
+	--mrs-dropdown-border: var(--vscode-dropdown-border, var(--mrs-input-border));
+	--mrs-focus: var(--vscode-focusBorder, var(--mrs-blue));
+}
+
+* {
+	box-sizing: border-box;
+}
+
+body {
+	margin: 0;
+	padding: 0;
+	background: var(--mrs-bg);
+	color: var(--mrs-fg);
+	font-family: var(--vscode-font-family, "Microsoft YaHei", "Segoe UI", sans-serif);
+	font-size: 13px;
+	display: flex;
+	flex-direction: column;
+	height: 100vh;
+	overflow: hidden;
+}
+
+.mrs-icon {
+	width: 14px;
+	height: 14px;
+	flex-shrink: 0;
+	display: inline-block;
+	vertical-align: middle;
+}
+
+/* Top Configuration Bar */
+.mrs-topbar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: 10px 14px;
+	padding: 10px 16px;
+	background: var(--mrs-panel);
+	border-bottom: 1px solid var(--mrs-border);
+	flex-shrink: 0;
+}
+
+.mrs-topbar-left {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 10px;
+	flex: 1;
+	min-width: 0;
+}
+
+.mrs-project-brand {
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+	margin-right: 4px;
+}
+
+.mrs-topbar-title {
+	font-weight: 600;
+	font-size: 13.5px;
+	white-space: nowrap;
+}
+
+.mrs-board-badge {
+	display: inline-flex;
+	align-items: center;
+	padding: 2px 7px;
+	border-radius: 999px;
+	font-size: 11px;
+	font-weight: 600;
+	font-family: var(--vscode-editor-font-family, Consolas, monospace);
+	background: color-mix(in srgb, var(--mrs-accent) 16%, transparent);
+	color: var(--mrs-accent);
+	border: 1px solid color-mix(in srgb, var(--mrs-accent) 32%, transparent);
+	white-space: nowrap;
+}
+
+.mrs-topbar-field {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.mrs-topbar-label {
+	font-size: 12px;
+	color: var(--mrs-muted);
+	white-space: nowrap;
+}
+
+.mrs-topbar-select {
+	width: 158px;
+}
+
+.mrs-topbar-input {
+	width: 132px;
+}
+
+.mrs-topbar-right {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-shrink: 0;
+}
+
+/* Main Workspace (Left Categories + Right Content) */
+.mrs-workspace {
+	display: flex;
+	flex: 1;
+	min-height: 0;
+	overflow: hidden;
+}
+
+/* Left Category Tree */
+.mrs-left-sidebar {
+	width: 204px;
+	background: var(--mrs-panel);
+	border-right: 1px solid var(--mrs-border);
+	display: flex;
+	flex-direction: column;
+	flex-shrink: 0;
+}
+
+.mrs-search-box {
+	padding: 9px 10px;
+	border-bottom: 1px solid var(--mrs-border);
+}
+
+.mrs-search-box input {
+	width: 100%;
+	padding: 5px 9px;
+	border-radius: 5px;
+	border: 1px solid var(--mrs-input-border);
+	background: var(--mrs-input-bg);
+	color: var(--mrs-input-fg);
+	font-family: var(--vscode-font-family);
+	font-size: 12px;
+}
+
+.mrs-nav-tree {
+	flex: 1;
+	overflow-y: auto;
+	padding: 8px 6px;
+}
+
+.mrs-nav-group-title {
+	padding: 10px 8px 4px;
+	font-weight: 600;
+	font-size: 11px;
+	letter-spacing: 0.03em;
+	text-transform: uppercase;
+	color: var(--mrs-muted);
+	user-select: none;
+}
+
+.mrs-nav-group-title:first-child {
+	padding-top: 2px;
+}
+
+.mrs-nav-item {
+	padding: 6px 10px 6px 14px;
+	margin: 1px 0;
+	border-radius: 5px;
+	cursor: pointer;
+	font-size: 12.5px;
+	user-select: none;
+	border-left: 2px solid transparent;
+	transition: background-color 0.1s ease, color 0.1s ease;
+}
+
+.mrs-nav-item:hover {
+	background: var(--mrs-hover-bg);
+}
+
+.mrs-nav-item.active {
+	background: var(--mrs-select-bg);
+	color: var(--mrs-select-fg);
+	border-left-color: var(--mrs-focus);
+	font-weight: 600;
+}
+
+/* Right Content Area */
+.mrs-main-area {
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	overflow: hidden;
+}
+
+.mrs-category-page {
+	display: none;
+	flex: 1;
+	flex-direction: column;
+	min-height: 0;
+	overflow: hidden;
+}
+
+.mrs-category-page.active {
+	display: flex;
+}
+
+/* Top Tabs inside C/C++ Build */
+.mrs-subtabs {
+	display: flex;
+	gap: 4px;
+	background: var(--mrs-panel);
+	border-bottom: 1px solid var(--mrs-border);
+	padding: 0 14px;
+	flex-shrink: 0;
+}
+
+.mrs-subtab-btn {
+	background: transparent;
+	border: none;
+	border-bottom: 2px solid transparent;
+	color: var(--mrs-muted);
+	padding: 9px 14px;
+	cursor: pointer;
+	font-size: 12.5px;
+	font-weight: 600;
+	transition: color 0.12s ease, border-color 0.12s ease, background-color 0.12s ease;
+}
+
+.mrs-subtab-btn:hover {
+	color: var(--mrs-fg);
+}
+
+.mrs-subtab-btn.active {
+	color: var(--mrs-fg);
+	border-bottom-color: var(--mrs-accent);
+}
+
+.mrs-subtab-pane {
+	display: none;
+	flex: 1;
+	min-height: 0;
+	overflow: hidden;
+}
+
+.mrs-subtab-pane.active {
+	display: flex;
+	flex-direction: column;
+}
+
+/* Tool Settings Split (Middle Tree + Right Options Form) */
+.mrs-tool-split {
+	display: flex;
+	flex: 1;
+	min-height: 0;
+	overflow: hidden;
+}
+
+.mrs-tool-tree {
+	width: 252px;
+	border-right: 1px solid var(--mrs-border);
+	overflow-y: auto;
+	padding: 8px 6px;
+	background: var(--mrs-bg);
+	flex-shrink: 0;
+}
+
+.mrs-tool-group-header {
+	padding: 9px 8px 4px;
+	font-weight: 600;
+	font-size: 11.5px;
+	color: var(--mrs-muted);
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	user-select: none;
+}
+
+.mrs-tool-node {
+	padding: 5px 10px;
+	margin: 1px 0;
+	border-radius: 5px;
+	cursor: pointer;
+	font-size: 12.5px;
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	user-select: none;
+	transition: background-color 0.1s ease, color 0.1s ease;
+}
+
+.mrs-tool-node.subnode {
+	padding-left: 24px;
+}
+
+.mrs-tool-node:hover {
+	background: var(--mrs-hover-bg);
+}
+
+.mrs-tool-node.active {
+	background: var(--mrs-select-bg);
+	color: var(--mrs-select-fg);
+	font-weight: 600;
+}
+
+.mrs-tool-empty {
+	padding: 16px 10px;
+	font-size: 12px;
+	color: var(--mrs-muted);
+	text-align: center;
+}
+
+.folder-icon {
+	color: var(--vscode-symbolIcon-folderForeground, var(--mrs-muted));
+	opacity: 0.85;
+	display: inline-flex;
+	align-items: center;
+}
+
+.mrs-tool-node.active .folder-icon {
+	color: var(--mrs-select-fg);
+	opacity: 1;
+}
+
+.tool-icon {
+	color: var(--mrs-accent);
+	display: inline-flex;
+	align-items: center;
+}
+
+/* Right Detail Form Panel */
+.mrs-tool-detail-wrap {
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	overflow: hidden;
+}
+
+.mrs-tool-panel {
+	display: none;
+	flex: 1;
+	overflow-y: auto;
+	padding: 16px 22px;
+}
+
+.mrs-tool-panel.active {
+	display: block;
+}
+
+/* Description Box at bottom of Tool Settings */
+.mrs-desc-box {
+	border-top: 1px solid var(--mrs-border);
+	background: var(--mrs-panel);
+	padding: 10px 18px;
+	min-height: 54px;
+	flex-shrink: 0;
+}
+
+.mrs-desc-title {
+	font-weight: 600;
+	font-size: 12.5px;
+	margin-bottom: 2px;
+	color: var(--mrs-fg);
+}
+
+.mrs-desc-text {
+	font-size: 12px;
+	line-height: 1.45;
+	color: var(--mrs-muted);
+}
+
+/* Section Headers & Cards */
+.mrs-section-head {
+	margin: 0 0 14px;
+	padding-bottom: 10px;
+	border-bottom: 1px solid var(--mrs-border);
+}
+
+.mrs-section-head h3 {
+	margin: 0 0 3px;
+	font-size: 14.5px;
+	font-weight: 600;
+	color: var(--mrs-fg);
+}
+
+.mrs-section-head p {
+	margin: 0;
+	font-size: 12px;
+	color: var(--mrs-muted);
+}
+
+.mrs-card {
+	padding: 14px 16px;
+	border-radius: 7px;
+	border: 1px solid var(--mrs-border);
+	background: var(--mrs-surface);
+	margin-bottom: 14px;
+}
+
+/* Form Elements */
+.mrs-field-group {
+	margin-bottom: 12px;
+}
+
+.mrs-field-group:last-child {
+	margin-bottom: 0;
+}
+
+.mrs-field-label {
+	display: block;
+	font-size: 12px;
+	color: var(--mrs-muted);
+	margin-bottom: 5px;
+	font-weight: 600;
+}
+
+input[type="text"],
+input[type="number"],
+select,
+textarea {
+	width: 100%;
+	padding: 6px 10px;
+	border: 1px solid var(--mrs-input-border);
+	border-radius: 4px;
+	background: var(--mrs-input-bg);
+	color: var(--mrs-input-fg);
+	font-size: 12.5px;
+	font-family: var(--vscode-editor-font-family, Consolas, monospace);
+	transition: border-color 0.12s ease;
+}
+
+select {
+	background: var(--mrs-dropdown-bg);
+	color: var(--mrs-dropdown-fg);
+	border-color: var(--mrs-dropdown-border);
+	font-family: var(--vscode-font-family);
+}
+
+input[readonly] {
+	opacity: 0.78;
+}
+
+input[type="text"]:focus,
+input[type="number"]:focus,
+select:focus,
+textarea:focus {
+	outline: 1px solid var(--mrs-focus);
+	border-color: var(--mrs-focus);
+}
+
+.mrs-check-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 5px 8px;
+	margin: 0 -8px 2px;
+	border-radius: 5px;
+	cursor: pointer;
+	user-select: none;
+	font-size: 12.5px;
+	transition: background-color 0.1s ease;
+}
+
+.mrs-check-row:hover {
+	background: var(--mrs-hover-bg);
+}
+
+.mrs-check-row input[type="checkbox"] {
+	width: 15px;
+	height: 15px;
+	accent-color: var(--mrs-blue);
+	cursor: pointer;
+	margin: 0;
+	flex-shrink: 0;
+}
+
+.mrs-check-row.checked-highlight span {
+	color: var(--mrs-accent);
+	font-weight: 500;
+}
+
+/* List Box Widget */
+.mrs-list-box {
+	border: 1px solid var(--mrs-border);
+	border-radius: 6px;
+	margin-bottom: 14px;
+	overflow: hidden;
+	background: var(--mrs-bg);
+}
+
+.mrs-list-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 7px 11px;
+	background: var(--mrs-panel);
+	border-bottom: 1px solid var(--mrs-border);
+	font-weight: 600;
+	font-size: 12px;
+}
+
+.mrs-list-title {
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+}
+
+.mrs-list-count {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-width: 20px;
+	padding: 1px 6px;
+	border-radius: 999px;
+	font-size: 11px;
+	font-weight: 600;
+	background: var(--vscode-badge-background, rgba(128, 128, 128, 0.25));
+	color: var(--vscode-badge-foreground, var(--mrs-fg));
+}
+
+.mrs-list-actions {
+	display: flex;
+	gap: 6px;
+}
+
+.mrs-list-body {
+	padding: 8px 10px;
+	background: var(--mrs-bg);
+}
+
+.mrs-list-body textarea {
+	border: none;
+	background: transparent;
+	resize: vertical;
+	min-height: 74px;
+	padding: 2px 4px;
+	line-height: 1.5;
+}
+
+.mrs-list-body textarea:focus {
+	outline: none;
+}
+
+/* Buttons */
+.mrs-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	padding: 5px 12px;
+	border-radius: 4px;
+	border: 1px solid var(--mrs-border);
+	background: var(--vscode-button-secondaryBackground, var(--mrs-input-bg));
+	color: var(--vscode-button-secondaryForeground, var(--mrs-fg));
+	cursor: pointer;
+	font-size: 12px;
+	font-weight: 500;
+	white-space: nowrap;
+	transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.mrs-btn:hover {
+	background: var(--vscode-button-secondaryHoverBackground, var(--mrs-hover-bg));
+	border-color: var(--mrs-focus);
+}
+
+.mrs-btn:focus-visible {
+	outline: 1px solid var(--mrs-focus);
+	outline-offset: 1px;
+}
+
+.mrs-btn-sm {
+	padding: 3px 9px;
+	font-size: 11.5px;
+}
+
+.mrs-btn-primary {
+	background: var(--mrs-blue);
+	border-color: transparent;
+	color: var(--mrs-blue-fg);
+}
+
+.mrs-btn-primary:hover {
+	background: var(--mrs-blue-hover);
+	border-color: transparent;
+}
+
+/* Bottom Action Footer */
+.mrs-footer {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 10px 16px;
+	background: var(--mrs-panel);
+	border-top: 1px solid var(--mrs-border);
+	flex-shrink: 0;
+}
+
+.mrs-footer-left,
+.mrs-footer-right {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+}
+
+#status {
+	font-size: 12px;
+	color: var(--mrs-accent);
+	font-weight: 500;
+}
+
+#status:empty {
+	display: none;
+}
+
+.mrs-page-pad {
+	padding: 18px 24px;
+	overflow-y: auto;
+	flex: 1;
+	max-width: 920px;
+}
+
+.mrs-grid-2 {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 14px;
+}
+
+.mrs-inline-input {
+	display: flex;
+	gap: 8px;
+}
+
+@media (max-width: 720px) {
+	.mrs-grid-2 {
+		grid-template-columns: 1fr;
+	}
+	.mrs-left-sidebar {
+		width: 168px;
+	}
+	.mrs-tool-tree {
+		width: 205px;
+	}
+}

@@ -5,7 +5,7 @@
 	"publisher": "rvcode",
 	"version": "0.1.0",
 	"license": "MIT",
-	"engines": { "vscode": "^1.145.0" },
+	"engines": { "vscode": "^1.85.0" },
 	"categories": ["Programming Languages", "Snippets"],
 	"capabilities": { "virtualWorkspaces": true, "untrustedWorkspaces": { "supported": true } },
 	"scripts": {

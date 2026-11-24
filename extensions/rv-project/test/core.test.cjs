@@ -5,7 +5,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { spawn, spawnSync } = require('node:child_process');
+const { spawnSync } = require('node:child_process');
 const { test, after } = require('node:test');
 
 const root = path.resolve(__dirname, '../../..');
@@ -38,7 +38,7 @@ test('rejects build directories outside the project before creating files', () =
 	save(base);
 });
 
-test('prepares a real compilation database for language services before any firmware build', () => {
+test('prepares a real compilation database for WCH CH32X035F8U6 language services before any firmware build', () => {
 	const result = execute('language-config');
 	assert.equal(result.status, 0, result.stdout + result.stderr);
 	const configuration = JSON.parse(result.stdout.split(/\r?\n/).find(line => line.startsWith('RV_LANGUAGE_CONFIG=')).slice('RV_LANGUAGE_CONFIG='.length));
@@ -47,19 +47,24 @@ test('prepares a real compilation database for language services before any firm
 	});
 });
 
-test('builds real firmware and updates source discovery after exclusion and new files', () => {
+test('builds real WCH CH32X035F8U6 example firmware and calculates Flash (62KB) & RAM (20KB) usage', () => {
 	fs.writeFileSync(path.join(directory, 'User/broken.c'), '#error must_not_compile_when_excluded\n');
 	save({ ...base, files: { ...base.files, exclude: ['User/broken.c'] } });
 	let result = execute('build');
 	assert.equal(result.status, 0, result.stdout + result.stderr);
 	assert.doesNotMatch(result.stdout, /The C compiler identification|Building C object|-- Configuring done|> .*cmake/);
 	assert.match(result.stdout, /Memory \(riscv-none-elf-size\)/);
+	assert.match(result.stdout, /Flash: \d+ B \/ 63488 B/);
+	assert.match(result.stdout, /RAM: \d+ B \/ 20480 B/);
 	const build = path.join(directory, base.build.directory);
 	assert.deepEqual(['Firmware.elf', 'Firmware.bin', 'Firmware.hex', 'Firmware.map'].map(name => fs.statSync(path.join(build, name)).size > 0), [true, true, true, true]);
 	assert.equal(JSON.parse(fs.readFileSync(path.join(build, 'compile_commands.json'))).some(entry => entry.file.endsWith('broken.c')), false);
 	const memory = JSON.parse(fs.readFileSync(path.join(build, 'Firmware.size.json')));
-	assert.equal(memory.ramBytes, memory.text + memory.data + memory.bss);
-	assert.equal(memory.ramImage, true);
+	assert.equal(memory.flashBytes, memory.text + memory.data);
+	assert.equal(memory.flashCapacityBytes, 62 * 1024);
+	assert.equal(memory.ramBytes, memory.data + memory.bss);
+	assert.equal(memory.ramCapacityBytes, 20 * 1024);
+	assert.equal(memory.ramImage, false);
 	assert.match(fs.readFileSync(path.join(build, 'build.log'), 'utf8'), /Configuring done/);
 	result = execute('build');
 	assert.equal(result.status, 0, result.stdout + result.stderr);
@@ -70,6 +75,18 @@ test('builds real firmware and updates source discovery after exclusion and new 
 	assert.match(result.stdout + result.stderr, /error:.*must_not_compile_when_excluded/);
 	assert.equal(fs.existsSync(path.join(build, 'rv-project.success.json')), false);
 	fs.unlinkSync(path.join(directory, 'User/broken.c'));
+});
+
+test('compiles unmodified WCH CH32X035F8U6 example with WCH RISC-V Embedded GCC toolchain when present', context => {
+	const wchGcc12 = 'C:/MounRiver/MounRiver_Studio3/resources/app/resources/win32/components/WCH/Toolchain/RISC-V Embedded GCC12';
+	const wchGcc8 = 'C:/MounRiver/MounRiver_Studio3/resources/app/resources/win32/components/WCH/Toolchain/RISC-V Embedded GCC';
+	const selectedRoot = fs.existsSync(wchGcc12) ? wchGcc12 : (fs.existsSync(wchGcc8) ? wchGcc8 : '');
+	if (!selectedRoot) { context.skip('No WCH MounRiver toolchain installed'); return; }
+	save({ ...base, toolchain: { root: selectedRoot, prefix: '' } });
+	const result = execute('build');
+	assert.equal(result.status, 0, result.stdout + result.stderr);
+	assert.match(result.stdout, /Flash: \d+ B \/ 63488 B/);
+	save(base);
 });
 
 test('static analysis detects a real null dereference and succeeds after fixing it', context => {
@@ -86,78 +103,70 @@ test('static analysis detects a real null dereference and succeeds after fixing 
 });
 
 test('C++ compilation and analysis use the selected cross-toolchain standard library', () => {
-	fs.writeFileSync(path.join(directory, 'User/cpp-smoke.cpp'), '#include <array>\nextern "C" int cpp_value(void) { std::array<int, 2> values{1, 2}; return values[0]; }\n');
-	let result = execute('build');
-	assert.equal(result.status, 0, result.stdout + result.stderr);
-	if (base.tools?.clangTidy && fs.existsSync(base.tools.clangTidy)) {
-		result = execute('analyze');
+	const cppSmoke = path.join(directory, 'User/cpp-smoke.cpp');
+	fs.writeFileSync(cppSmoke, '#include <array>\nextern "C" int cpp_value(void) { std::array<int, 2> values{1, 2}; return values[0]; }\n');
+	try {
+		let result = execute('build');
 		assert.equal(result.status, 0, result.stdout + result.stderr);
+		if (base.tools?.clangTidy && fs.existsSync(base.tools.clangTidy)) {
+			result = execute('analyze');
+			assert.equal(result.status, 0, result.stdout + result.stderr);
+		}
+	} finally {
+		fs.rmSync(cppSmoke, { force: true });
 	}
 });
 
-test('HAL supplies printf for an application with only stdio and main', async context => {
-	if (!base.tools?.qemu || !fs.existsSync(base.tools.qemu)) { context.skip('No configured QEMU executable'); return; }
-	const source = path.join(directory, 'User/init.c');
-	const original = fs.readFileSync(source, 'utf8');
-	let emulator;
+test('automatically includes new project folders and respects folder exclusion', () => {
+	const autoDir = path.join(directory, 'AutoDriver');
+	fs.mkdirSync(autoDir, { recursive: true });
+	fs.writeFileSync(path.join(autoDir, 'auto_probe.h'), '#define AUTO_PROBE_VALUE 1\n');
+	fs.writeFileSync(path.join(autoDir, 'auto_probe.c'), '#include "auto_probe.h"\nint auto_probe_fn(void) { return AUTO_PROBE_VALUE; }\n');
 	try {
-		fs.writeFileSync(source, '#include <stdio.h>\nint main(void) { printf("Hello RISC-V World! (Running on RV32IMAC)\\n"); while (1) { } return 0; }\n');
+		let result = execute('build');
+		assert.equal(result.status, 0, result.stdout + result.stderr);
+		const build = path.join(directory, base.build.directory);
+		assert.equal(JSON.parse(fs.readFileSync(path.join(build, 'compile_commands.json'))).some(entry => entry.file.endsWith('auto_probe.c')), true);
+		save({ ...base, files: { ...base.files, exclude: ['AutoDriver'] } });
+		result = execute('build');
+		assert.equal(result.status, 0, result.stdout + result.stderr);
+		assert.equal(JSON.parse(fs.readFileSync(path.join(build, 'compile_commands.json'))).some(entry => entry.file.endsWith('auto_probe.c')), false);
+	} finally {
+		save(base);
+		fs.rmSync(autoDir, { recursive: true, force: true });
+	}
+});
+
+test('supports explicit startupFile overriding other startup assembly files', () => {
+	const altStartup = path.join(directory, 'Startup/startup_other.S');
+	fs.writeFileSync(altStartup, '#error must_not_compile_other_startup\n');
+	try {
+		save({ ...base, files: { ...base.files, startupFile: 'Startup/startup_ch32x035.S' } });
 		const result = execute('build');
 		assert.equal(result.status, 0, result.stdout + result.stderr);
 		const build = path.join(directory, base.build.directory);
-		const log = path.join(build, 'hal-printf-uart.log');
-		emulator = spawn(base.tools.qemu, ['-machine', 'virt', '-cpu', 'rv32', '-smp', '1', '-m', '128M', '-bios', 'none', '-kernel', path.join(build, 'Firmware.elf'), '-display', 'none', '-monitor', 'none', '-serial', `file:${log}`], { stdio: 'ignore', windowsHide: true });
-		let launchError;
-		emulator.on('error', error => { launchError = error; });
-		const deadline = Date.now() + 10000;
-		while (Date.now() < deadline && !launchError && emulator.exitCode === null) {
-			if (fs.existsSync(log) && fs.readFileSync(log, 'utf8').includes('Hello RISC-V World! (Running on RV32IMAC)')) { break; }
-			await new Promise(resolve => setTimeout(resolve, 100));
-		}
-		assert.ifError(launchError);
-		assert.match(fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '', /Hello RISC-V World! \(Running on RV32IMAC\)\r?\n/);
-		assert.equal(emulator.exitCode, null, 'bare-metal application keeps running after printf');
+		const db = JSON.parse(fs.readFileSync(path.join(build, 'compile_commands.json')));
+		assert.equal(db.some(entry => entry.file.endsWith('startup_ch32x035.S')), true);
+		assert.equal(db.some(entry => entry.file.endsWith('startup_other.S')), false);
 	} finally {
-		if (emulator && emulator.exitCode === null && !emulator.killed) {
-			await new Promise(resolve => { emulator.once('close', resolve); emulator.kill(); });
-		}
-		fs.writeFileSync(source, original);
+		save(base);
+		fs.rmSync(altStartup, { force: true });
 	}
 });
 
-test('debug configuration selects toolchain GDB DAP and validates a separate build directory', () => {
-	save({ ...base, tools: { ...base.tools, gdb: '' }, build: { ...base.build, type: 'Release' } });
-	const result = execute('debug-config');
-	assert.equal(result.status, 0, result.stdout + result.stderr);
-	const configuration = JSON.parse(result.stdout.split(/\r?\n/).find(line => line.startsWith('RV_DEBUG_CONFIG=')).slice('RV_DEBUG_CONFIG='.length));
-	assert.match(configuration.gdb, /riscv-none-elf-gdb-py3(?:\.exe)?$/);
-	assert.equal(configuration.buildDirectory, path.join(directory, 'Build/GDB').replaceAll('\\', '/'));
-	assert.equal(JSON.parse(fs.readFileSync(projectPath, 'utf8')).build.type, 'Release');
-	save({ ...base, debug: { buildDirectory: '../escape' } });
-	assert.match(execute('debug-config').stderr, /Build directory must be a subdirectory/);
-	save(base);
-});
-
-test('debug preflight rejects GDB without Python/DAP support', () => {
-	const gdb = path.join(base.toolchain.root, 'bin', process.platform === 'win32' ? 'riscv-none-elf-gdb.exe' : 'riscv-none-elf-gdb');
-	save({ ...base, tools: { ...base.tools, gdb } });
-	const result = execute('debug-config');
-	assert.notEqual(result.status, 0);
-	assert.match(result.stderr, /requires Python and gdb.dap/);
-	save(base);
-});
-
-test('debug builds force symbols without changing Release configuration and invalidate failed firmware', () => {
-	save({ ...base, build: { ...base.build, type: 'Release' } });
-	let result = execute('debug-build');
-	assert.equal(result.status, 0, result.stdout + result.stderr);
-	const build = path.join(directory, 'Build/GDB');
-	assert.match(fs.readFileSync(path.join(build, 'CMakeCache.txt'), 'utf8'), /CMAKE_BUILD_TYPE:STRING=Debug/);
-	fs.writeFileSync(path.join(directory, 'User/debug-defect.c'), '#error debug_build_must_fail\n');
+test('ignores commented-out MEMORY regions when parsing Flash/RAM capacity from linker script', () => {
+	const ldPath = path.join(directory, base.linker.script);
+	const originalLd = fs.readFileSync(ldPath, 'utf8');
+	const commented = `/*\nMEMORY {\n\tFLASH (rx) : ORIGIN = 0x00000000, LENGTH = 32K\n\tRAM (xrw) : ORIGIN = 0x20000000, LENGTH = 10K\n}\n*/\n` + originalLd;
+	fs.writeFileSync(ldPath, commented);
 	try {
-		result = execute('debug-build');
-		assert.notEqual(result.status, 0);
-		assert.equal(fs.existsSync(path.join(build, 'rv-project.success.json')), false);
-		assert.equal(JSON.parse(fs.readFileSync(projectPath, 'utf8')).build.type, 'Release');
-	} finally { fs.unlinkSync(path.join(directory, 'User/debug-defect.c')); save(base); }
+		const result = execute('build');
+		assert.equal(result.status, 0, result.stdout + result.stderr);
+		const build = path.join(directory, base.build.directory);
+		const memory = JSON.parse(fs.readFileSync(path.join(build, 'Firmware.size.json')));
+		assert.equal(memory.flashCapacityBytes, 62 * 1024);
+		assert.equal(memory.ramCapacityBytes, 20 * 1024);
+	} finally {
+		fs.writeFileSync(ldPath, originalLd);
+	}
 });

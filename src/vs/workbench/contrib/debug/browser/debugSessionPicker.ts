@@ -11,14 +11,12 @@ import { IQuickInputService, IQuickPickSeparator } from '../../../../platform/qu
 import { ServicesAccessor } from '../../../../platform/instantiation/common/instantiation.js';
 import { IPickerDebugItem } from '../common/loadedScriptsPicker.js';
 import { IViewsService } from '../../../services/views/common/viewsService.js';
-import { ICommandService } from '../../../../platform/commands/common/commands.js';
 
 
-export async function showDebugSessionMenu(accessor: ServicesAccessor, selectAndStartID: string) {
+export async function showDebugSessionMenu(accessor: ServicesAccessor) {
 	const quickInputService = accessor.get(IQuickInputService);
 	const debugService = accessor.get(IDebugService);
 	const viewsService = accessor.get(IViewsService);
-	const commandService = accessor.get(ICommandService);
 
 	const localDisposableStore = new DisposableStore();
 	const quickPick = quickInputService.createQuickPick<IPickerDebugItem>({ useSeparators: true });
@@ -26,23 +24,23 @@ export async function showDebugSessionMenu(accessor: ServicesAccessor, selectAnd
 	quickPick.matchOnLabel = quickPick.matchOnDescription = quickPick.matchOnDetail = quickPick.sortByLabel = false;
 	quickPick.placeholder = nls.localize('moveFocusedView.selectView', 'Search debug sessions by name');
 
-	const pickItems = _getPicksAndActiveItem(quickPick.value, selectAndStartID, debugService, viewsService, commandService);
+	const pickItems = _getPicksAndActiveItem(quickPick.value, debugService, viewsService);
 	quickPick.items = pickItems.picks;
 	quickPick.activeItems = pickItems.activeItems;
 
 	localDisposableStore.add(quickPick.onDidChangeValue(async () => {
-		quickPick.items = _getPicksAndActiveItem(quickPick.value, selectAndStartID, debugService, viewsService, commandService).picks;
+		quickPick.items = _getPicksAndActiveItem(quickPick.value, debugService, viewsService).picks;
 	}));
 	localDisposableStore.add(quickPick.onDidAccept(() => {
 		const selectedItem = quickPick.selectedItems[0];
-		selectedItem.accept();
+		selectedItem?.accept();
 		quickPick.hide();
 		localDisposableStore.dispose();
 	}));
 	quickPick.show();
 }
 
-function _getPicksAndActiveItem(filter: string, selectAndStartID: string, debugService: IDebugService, viewsService: IViewsService, commandService: ICommandService): { picks: Array<IPickerDebugItem | IQuickPickSeparator>; activeItems: Array<IPickerDebugItem> } {
+function _getPicksAndActiveItem(filter: string, debugService: IDebugService, viewsService: IViewsService): { picks: Array<IPickerDebugItem | IQuickPickSeparator>; activeItems: Array<IPickerDebugItem> } {
 	const debugConsolePicks: Array<IPickerDebugItem | IQuickPickSeparator> = [];
 	const headerSessions: IDebugSession[] = [];
 
@@ -63,7 +61,7 @@ function _getPicksAndActiveItem(filter: string, selectAndStartID: string, debugS
 		}
 
 		if (!isHeader) {
-			const pick = _createPick(session, filter, debugService, viewsService, commandService);
+			const pick = _createPick(session, filter, debugService, viewsService);
 			if (pick) {
 				debugConsolePicks.push(pick);
 				if (session.getId() === currSession?.getId()) {
@@ -71,17 +69,6 @@ function _getPicksAndActiveItem(filter: string, selectAndStartID: string, debugS
 				}
 			}
 		}
-	});
-
-	if (debugConsolePicks.length) {
-		debugConsolePicks.push({ type: 'separator' });
-	}
-
-	const createDebugSessionLabel = nls.localize('workbench.action.debug.startDebug', 'Start a New Debug Session');
-	debugConsolePicks.push({
-		label: `$(plus) ${createDebugSessionLabel}`,
-		ariaLabel: createDebugSessionLabel,
-		accept: () => commandService.executeCommand(selectAndStartID)
 	});
 
 	return { picks: debugConsolePicks, activeItems };
@@ -101,7 +88,7 @@ function _getSessionInfo(session: IDebugSession): { label: string; description: 
 	return { label, description, ariaLabel };
 }
 
-function _createPick(session: IDebugSession, filter: string, debugService: IDebugService, viewsService: IViewsService, commandService: ICommandService): IPickerDebugItem | undefined {
+function _createPick(session: IDebugSession, filter: string, debugService: IDebugService, viewsService: IViewsService): IPickerDebugItem | undefined {
 	const pickInfo = _getSessionInfo(session);
 	const highlights = matchesFuzzy(filter, pickInfo.label, true);
 	if (highlights) {
@@ -120,5 +107,3 @@ function _createPick(session: IDebugSession, filter: string, debugService: IDebu
 	}
 	return undefined;
 }
-
-

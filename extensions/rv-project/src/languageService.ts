@@ -35,7 +35,7 @@ export class CppLanguageService implements vscode.Disposable {
 	}
 
 	refresh(project: vscode.Uri): Promise<void> {
-		if (this.disposed || !vscode.workspace.isTrusted) { return Promise.resolve(); }
+		if (this.disposed) { return Promise.resolve(); }
 		const key = project.toString();
 		const previous = this.pending.get(key);
 		if (previous) { return previous.then(() => this.refresh(project)); }

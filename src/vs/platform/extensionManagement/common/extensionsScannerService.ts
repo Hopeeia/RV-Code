@@ -277,7 +277,7 @@ export abstract class AbstractExtensionsScannerService extends Disposable implem
 	async scanExistingExtension(extensionLocation: URI, extensionType: ExtensionType, scanOptions: ScanOptions): Promise<IScannedExtension | null> {
 		const extensionsScannerInput = await this.createExtensionScannerInput(extensionLocation, false, extensionType, scanOptions.language, true, undefined, this.getProductVersion());
 		const extension = await this.extensionsScanner.scanExtension(extensionsScannerInput);
-		if (!extension) {
+		if (!extension || this.productService.excludedExtensionIds?.includes(extension.identifier.id.toLowerCase())) {
 			return null;
 		}
 		if (!scanOptions.includeInvalid && !extension.isValid) {
@@ -352,6 +352,10 @@ export abstract class AbstractExtensionsScannerService extends Disposable implem
 	}
 
 	private async applyScanOptions(extensions: IRelaxedScannedExtension[], type: ExtensionType | 'development', scanOptions: { includeAllVersions?: boolean; includeInvalid?: boolean; pickLatest?: boolean } = {}): Promise<IRelaxedScannedExtension[]> {
+		const excluded = this.productService.excludedExtensionIds;
+		if (excluded?.length) {
+			extensions = extensions.filter(extension => !excluded.includes(extension.identifier.id.toLowerCase()));
+		}
 		if (!scanOptions.includeAllVersions) {
 			extensions = this.dedupExtensions(type === ExtensionType.System ? extensions : undefined, type === ExtensionType.User ? extensions : undefined, type === 'development' ? extensions : undefined, await this.getTargetPlatform(), !!scanOptions.pickLatest);
 		}

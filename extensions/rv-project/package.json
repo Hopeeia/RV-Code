@@ -3,58 +3,80 @@
 	"displayName": "%displayName%",
 	"description": "%description%",
 	"publisher": "rvcode",
-	"version": "0.1.0",
+	"version": "0.2.0",
 	"license": "MIT",
-	"engines": { "vscode": "^1.145.0" },
+	"icon": "media/rv-code-icon.png",
+	"engines": { "vscode": "^1.85.0" },
 	"main": "./out/extension",
-	"dependencies": { "vscode-languageclient": "10.1.1" },
-	"activationEvents": ["workspaceContains:**/*.rvprj", "onDebugResolve:rvcode-gdb"],
-	"capabilities": { "virtualWorkspaces": false, "untrustedWorkspaces": { "supported": false } },
+	"l10n": "./l10n",
+	"dependencies": { "serialport": "13.0.0", "vscode-languageclient": "10.1.1" },
+	"activationEvents": ["onStartupFinished", "workspaceContains:**/*.rvprj"],
+	"capabilities": { "virtualWorkspaces": false, "untrustedWorkspaces": { "supported": true } },
 	"scripts": { "compile": "node ../../node_modules/typescript/bin/tsc6 -p .", "test": "node --test test/*.test.cjs" },
 	"contributes": {
+		"viewsContainers": {
+			"activitybar": [{ "id": "rvcode-serial", "title": "%serialMonitor%", "icon": "$(plug)" }]
+		},
+		"views": {
+			"rvcode-serial": [{ "id": "rvcode.serialMonitor", "name": "%serialMonitor%", "type": "webview" }]
+		},
 		"commands": [
-			{ "command": "rvProject.open", "title": "%open%", "category": "RV-Code" },
+			{ "command": "rvProject.create", "title": "%create%", "category": "RV-Code", "icon": "$(new-folder)" },
+			{ "command": "rvProject.open", "title": "%open%", "category": "RV-Code", "icon": "$(folder-opened)" },
+			{ "command": "rvProject.select", "title": "%select%", "category": "RV-Code", "icon": "$(circuit-board)" },
+			{ "command": "rvProject.selectMcu", "title": "%selectMcu%", "category": "RV-Code", "icon": "$(chip)" },
+			{ "command": "rvProject.selectToolchain", "title": "%selectToolchain%", "category": "RV-Code", "icon": "$(tools)" },
 			{ "command": "rvProject.configure", "title": "%configure%", "category": "RV-Code", "icon": "$(settings-gear)" },
-			{ "command": "rvProject.build", "title": "%build%", "category": "RV-Code", "icon": "$(tools)" },
-			{ "command": "rvProject.clean", "title": "%clean%", "category": "RV-Code" },
+			{ "command": "rvProject.build", "title": "%build%", "category": "RV-Code", "icon": { "light": "media/hammer-light.svg", "dark": "media/hammer-dark.svg" } },
+			{ "command": "rvProject.clean", "title": "%clean%", "category": "RV-Code", "icon": "$(trash)" },
 			{ "command": "rvProject.analyze", "title": "%analyze%", "category": "RV-Code", "icon": "$(checklist)" },
-			{ "command": "rvProject.run", "title": "%run%", "category": "RV-Code", "icon": "$(play)" },
-			{ "command": "rvProject.debug", "title": "%debug%", "category": "RV-Code", "icon": "$(debug-alt)" }
+			{ "command": "rvProject.flash", "title": "%flash%", "category": "RV-Code", "icon": "$(cloud-download)" },
+			{ "command": "rvProject.debug", "title": "%debug%", "category": "RV-Code", "icon": "$(debug-alt)" },
+			{ "command": "rvProject.openDisassembly", "title": "%openDisassembly%", "category": "RV-Code", "icon": "$(file-binary)" },
+			{ "command": "rvProject.toggleSdi", "title": "%toggleSdi%", "category": "RV-Code", "icon": "$(broadcast)" },
+			{ "command": "rvProject.memory", "title": "%memory%", "category": "RV-Code", "icon": "$(database)" },
+			{ "command": "rvProject.stop", "title": "%stop%", "category": "RV-Code", "icon": "$(debug-stop)" },
+			{ "command": "rvProject.includeInBuild", "title": "%includeInBuild%", "category": "RV-Code", "icon": "$(check)" },
+			{ "command": "rvProject.excludeFromBuild", "title": "%excludeFromBuild%", "category": "RV-Code", "icon": "$(circle-slash)" },
+			{ "command": "rvProject.setStartupFile", "title": "%setStartupFile%", "category": "RV-Code", "icon": "$(rocket)" },
+			{ "command": "rvProject.setLinkerScript", "title": "%setLinkerScript%", "category": "RV-Code", "icon": "$(link)" },
+			{ "command": "rvProject.switchLanguage", "title": "%switchLanguage%", "category": "RV-Code", "icon": "$(globe)" },
+			{ "command": "rvProject.reloadWindow", "title": "%reloadWindow%", "category": "RV-Code", "icon": "$(refresh)" }
 		],
 		"customEditors": [{ "viewType": "rvcode.project", "displayName": "%editor%", "selector": [{ "filenamePattern": "*.rvprj" }], "priority": "default" }],
 		"languages": [{ "id": "json", "extensions": [".rvprj"] }],
-		"problemMatchers": [{
-			"name": "rvcode-gcc", "owner": "rvcode-build", "source": "RV-Code Build", "applyTo": "allDocuments", "fileLocation": "autoDetect",
-			"pattern": { "regexp": "^(.*?):([0-9]+):(?:([0-9]+):)?\\s+(fatal error|error|warning):\\s+(.*)$", "file": 1, "line": 2, "column": 3, "severity": 4, "message": 5 }
-		}],
+		"debuggers": [{ "type": "rvcode-hardware", "label": "%debug%", "languages": ["c", "cpp", "riscv"] }],
 		"jsonValidation": [{ "fileMatch": "**/*.rvprj", "url": "./schema/rvprj.schema.json" }],
 		"breakpoints": [{ "language": "c" }, { "language": "cpp" }, { "language": "riscv" }],
-		"debuggers": [{
-			"type": "rvcode-gdb", "label": "RV-Code GDB (QEMU)", "languages": ["c", "cpp", "riscv"],
-			"configurationAttributes": {
-				"attach": { "properties": {
-					"project": { "type": "string", "description": "%debugProject%" },
-					"stopAtMain": { "type": "boolean", "default": true, "description": "%stopAtMain%" }
-				} }
-			},
-			"initialConfigurations": [{ "type": "rvcode-gdb", "request": "attach", "name": "RV-Code: Debug QEMU" }]
-		}],
 		"configuration": {
 			"title": "RV-Code",
 			"properties": {
 				"rvcode.corePath": { "type": "string", "default": "", "scope": "machine", "description": "%corePath%" },
-				"rvcode.clangdPath": { "type": "string", "default": "", "scope": "machine", "description": "%clangdPath%" }
+				"rvcode.clangdPath": { "type": "string", "default": "", "scope": "machine", "description": "%clangdPath%" },
+				"rvcode.wlinkPath": { "type": "string", "default": "", "scope": "machine", "description": "%wlinkPath%" },
+				"rvcode.ch32rvPath": { "type": "string", "default": "", "scope": "machine", "description": "%ch32rvPath%" },
+				"rvcode.gdbPath": { "type": "string", "default": "", "scope": "machine", "description": "%gdbPath%" },
+				"rvcode.language": { "type": "string", "enum": ["auto", "zh-cn", "en"], "default": "auto", "scope": "application", "description": "%language%" }
 			}
 		},
 		"menus": {
 			"explorer/context": [
-				{ "command": "rvProject.configure", "when": "resourceExtname == .rvprj", "group": "rvcode@1" },
-				{ "command": "rvProject.build", "when": "resourceExtname == .rvprj", "group": "rvcode@2" },
-				{ "command": "rvProject.analyze", "when": "resourceExtname == .rvprj", "group": "rvcode@3" },
-				{ "command": "rvProject.run", "when": "resourceExtname == .rvprj", "group": "rvcode@4" },
-				{ "command": "rvProject.debug", "when": "resourceExtname == .rvprj", "group": "rvcode@5" }
+				{ "command": "rvProject.create", "group": "rvcode@1" },
+				{ "command": "rvProject.open", "group": "rvcode@2" },
+				{ "command": "rvProject.configure", "when": "resourceExtname == .rvprj", "group": "rvcode@3" },
+				{ "command": "rvProject.selectMcu", "when": "resourceExtname == .rvprj", "group": "rvcode@4" },
+				{ "command": "rvProject.selectToolchain", "when": "resourceExtname == .rvprj", "group": "rvcode@5" },
+				{ "command": "rvProject.build", "when": "resourceExtname == .rvprj", "group": "rvcode@6" },
+				{ "command": "rvProject.analyze", "when": "resourceExtname == .rvprj", "group": "rvcode@7" },
+				{ "command": "rvProject.clean", "when": "resourceExtname == .rvprj", "group": "rvcode@8" },
+				{ "command": "rvProject.flash", "when": "resourceExtname == .rvprj", "group": "rvcode@9" },
+				{ "command": "rvProject.debug", "when": "resourceExtname == .rvprj", "group": "rvcode@10" },
+				{ "command": "rvProject.includeInBuild", "when": "explorerResourceIsFolder || resourceExtname == .c || resourceExtname == .cpp || resourceExtname == .cc || resourceExtname == .cxx || resourceExtname == .S || resourceExtname == .s", "group": "rvcode_build@1" },
+				{ "command": "rvProject.excludeFromBuild", "when": "explorerResourceIsFolder || resourceExtname == .c || resourceExtname == .cpp || resourceExtname == .cc || resourceExtname == .cxx || resourceExtname == .S || resourceExtname == .s", "group": "rvcode_build@2" },
+				{ "command": "rvProject.setStartupFile", "when": "resourceExtname == .S || resourceExtname == .s", "group": "rvcode_build@3" },
+				{ "command": "rvProject.setLinkerScript", "when": "resourceExtname == .ld", "group": "rvcode_build@4" }
 			]
-		},
-		"taskDefinitions": [{ "type": "rvcode", "required": ["project", "action"], "properties": { "project": { "type": "string" }, "action": { "type": "string" } } }]
-	}
+		}
+	},
+	"allowScripts": { "@serialport/bindings-cpp@13.0.0": true }
 }
