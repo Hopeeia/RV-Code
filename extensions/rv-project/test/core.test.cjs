@@ -89,17 +89,44 @@ test('compiles unmodified WCH CH32X035F8U6 example with WCH RISC-V Embedded GCC 
 	save(base);
 });
 
-test('static analysis detects a real null dereference and succeeds after fixing it', context => {
-	if (!base.tools?.clangTidy || !fs.existsSync(base.tools.clangTidy)) { context.skip('No configured clang-tidy executable'); return; }
+test('static analysis detects a real null dereference and succeeds after fixing it', () => {
 	const defect = path.join(directory, 'User/analysis-defect.c');
 	fs.writeFileSync(defect, 'int analysis_defect(void) { int *pointer = 0; return *pointer; }\n');
-	let result = execute('analyze');
-	assert.notEqual(result.status, 0);
-	assert.match(result.stdout + result.stderr, /clang-analyzer-core.NullDereference/);
-	fs.writeFileSync(defect, 'int analysis_defect(void) { return 0; }\n');
-	result = execute('analyze');
-	assert.equal(result.status, 0, result.stdout + result.stderr);
-	fs.unlinkSync(defect);
+	save({ ...base, tools: {} });
+	try {
+		let result = execute('analyze');
+		assert.notEqual(result.status, 0);
+		assert.match(result.stdout + result.stderr, /clang-analyzer-core.NullDereference/);
+		fs.writeFileSync(defect, 'int analysis_defect(void) { return 0; }\n');
+		result = execute('analyze');
+		assert.equal(result.status, 0, result.stdout + result.stderr);
+	} finally {
+		save(base);
+		fs.rmSync(defect, { force: true });
+	}
+});
+
+test('builds and runs static analysis using bundled cmake, ninja, make, and clang-tidy without host tool PATH', () => {
+	const stockOsPath = process.platform === 'win32'
+		? `${process.env.SystemRoot || 'C:\\Windows'}\\System32;${process.env.SystemRoot || 'C:\\Windows'}`
+		: '/usr/bin:/bin';
+	const cleanEnv = { ...process.env, PATH: stockOsPath, Path: stockOsPath };
+	const runClean = (action) => spawnSync(core, [action, projectPath], { encoding: 'utf8', timeout: 120000, maxBuffer: 4 * 1024 * 1024, env: cleanEnv });
+	try {
+		// 1. Default Ninja generator with empty tools{} and stock OS-only PATH
+		save({ ...base, tools: {} });
+		let res = runClean('build');
+		assert.equal(res.status, 0, res.stdout + res.stderr);
+		// 2. Static analysis with bundled clang-tidy and stock OS-only PATH
+		res = runClean('analyze');
+		assert.equal(res.status, 0, res.stdout + res.stderr);
+		// 3. MinGW Makefiles generator with bundled GNU make and stock OS-only PATH
+		save({ ...base, build: { ...base.build, generator: 'MinGW Makefiles' }, tools: {} });
+		res = runClean('build');
+		assert.equal(res.status, 0, res.stdout + res.stderr);
+	} finally {
+		save(base);
+	}
 });
 
 test('C++ compilation and analysis use the selected cross-toolchain standard library', () => {

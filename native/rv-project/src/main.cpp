@@ -263,6 +263,56 @@ fs::path executable(const fs::path& root, const std::string& configured) {
 	throw std::runtime_error("Tool not found: " + configured);
 }
 
+fs::path selfExecutableDir() {
+#ifdef _WIN32
+	std::wstring buf(MAX_PATH, L'\0');
+	for (;;) {
+		const DWORD len = GetModuleFileNameW(nullptr, buf.data(), static_cast<DWORD>(buf.size()));
+		if (len == 0) { return {}; }
+		if (len < buf.size()) {
+			buf.resize(len);
+			return fs::path(buf).parent_path();
+		}
+		buf.resize(buf.size() * 2);
+	}
+#else
+	std::error_code ec;
+	const auto self = fs::read_symlink("/proc/self/exe", ec);
+	return ec ? fs::path{} : self.parent_path();
+#endif
+}
+
+fs::path bundledTool(const std::string& name) {
+	const auto binDir = selfExecutableDir();
+	if (binDir.empty()) { return {}; }
+	const auto toolsDir = binDir.parent_path() / "tools";
+#ifdef _WIN32
+	const std::string ext = ".exe";
+#else
+	const std::string ext;
+#endif
+	std::vector<fs::path> candidates;
+	if (name == "cmake") {
+		candidates = { toolsDir / "cmake" / "bin" / ("cmake" + ext), toolsDir / "cmake" / ("cmake" + ext) };
+	} else if (name == "ninja") {
+		candidates = { toolsDir / "ninja" / ("ninja" + ext), toolsDir / "ninja" / "bin" / ("ninja" + ext) };
+	} else if (name == "make") {
+		candidates = { toolsDir / "make" / "bin" / ("make" + ext), toolsDir / "make" / ("make" + ext) };
+	} else if (name == "clangTidy") {
+		candidates = {
+			toolsDir / "clangd" / "bin" / ("clang-tidy" + ext),
+			toolsDir / "clang-tidy" / "bin" / ("clang-tidy" + ext),
+			toolsDir / "clang-tidy" / ("clang-tidy" + ext)
+		};
+	} else if (name == "clangd") {
+		candidates = { toolsDir / "clangd" / "bin" / ("clangd" + ext) };
+	}
+	for (const auto& candidate : candidates) {
+		if (fs::is_regular_file(candidate)) { return fs::absolute(candidate); }
+	}
+	return {};
+}
+
 std::string stripLinkerComments(const std::string& text) {
 	std::string out;
 	out.reserve(text.size());
@@ -357,11 +407,21 @@ struct Project {
 	}
 
 	fs::path tool(const std::string& name, const std::string& fallback) const {
-		const std::string configured = data.value("tools", Json::object()).value(name, fallback);
+		const std::string configured = data.value("tools", Json::object()).value(name, "");
+		if (!configured.empty()) {
+			const auto configuredPath = fs::u8path(configured);
+			if (configuredPath.has_parent_path()) {
+				const auto resolved = resolve(root, configured);
+				if (fs::is_regular_file(resolved)) { return resolved; }
+			}
+		}
+		const auto bundled = bundledTool(name);
+		if (!bundled.empty()) { return bundled; }
+		const std::string target = configured.empty() ? fallback : configured;
 		try {
-			return executable(root, configured);
+			return executable(root, target);
 		} catch (const std::runtime_error&) {
-			if (configured != fallback && !fallback.empty()) {
+			if (target != fallback && !fallback.empty()) {
 				return executable(root, fallback);
 			}
 			throw;

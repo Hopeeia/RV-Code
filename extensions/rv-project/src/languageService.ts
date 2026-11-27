@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import * as vscode from 'vscode';
+import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { ChildProcess, execFile } from 'node:child_process';
 import { LanguageClient, LanguageClientOptions, ServerOptions } from 'vscode-languageclient/node';
@@ -64,8 +65,15 @@ export class CppLanguageService implements vscode.Disposable {
 			this.children.add(child);
 		});
 		if (this.disposed) { return; }
-		const selected = configuration.clangd || vscode.workspace.getConfiguration('rvcode').get<string>('clangdPath');
-		const executable = selected ? (path.isAbsolute(selected) ? selected : path.resolve(configuration.root, selected)) : this.context.asAbsolutePath(path.join('tools', 'clangd', 'bin', process.platform === 'win32' ? 'clangd.exe' : 'clangd'));
+		const bundledClangd = this.context.asAbsolutePath(path.join('tools', 'clangd', 'bin', process.platform === 'win32' ? 'clangd.exe' : 'clangd'));
+		const selected = configuration.clangd || vscode.workspace.getConfiguration('rvcode').get<string>('clangdPath') || '';
+		let executable = bundledClangd;
+		if (selected) {
+			const candidate = path.isAbsolute(selected) ? selected : path.resolve(configuration.root, selected);
+			if (fs.existsSync(candidate)) {
+				executable = candidate;
+			}
+		}
 		try { await vscode.workspace.fs.stat(vscode.Uri.file(executable)); }
 		catch { throw new Error(vscode.l10n.t('clangd is missing. Run npm run rv:setup-language and npm run rv:build, or set rvcode.clangdPath.')); }
 		const signature = JSON.stringify([configuration, executable]);

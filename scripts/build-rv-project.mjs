@@ -74,4 +74,24 @@ if (fs.existsSync(languageTools)) {
 		fs.writeFileSync(marker, distribution);
 	}
 }
+const syncBundledDir = (sourceRel, destRel, checkFile) => {
+	const src = path.join(root, sourceRel);
+	const dst = path.join(root, destRel);
+	if (!fs.existsSync(path.join(src, checkFile))) { return; }
+	fs.mkdirSync(path.dirname(dst), { recursive: true });
+	fs.cpSync(src, dst, { recursive: true, force: true });
+};
+const exe = process.platform === 'win32' ? '.exe' : '';
+syncBundledDir('.build/rv-tools/cmake', 'extensions/rv-project/tools/cmake', path.join('bin', `cmake${exe}`));
+syncBundledDir('.build/rv-tools/ninja', 'extensions/rv-project/tools/ninja', `ninja${exe}`);
+syncBundledDir('.build/rv-tools/make', 'extensions/rv-project/tools/make', path.join('bin', `make${exe}`));
+// Place clang-tidy alongside clangd/bin so it shares clangd's lib/clang/<ver>/include builtin headers without duplication.
+const stagedTidy = path.join(root, '.build/rv-tools/clang-tidy/bin', `clang-tidy${exe}`);
+if (fs.existsSync(stagedTidy)) {
+	const tidyDst = path.join(root, 'extensions/rv-project/tools/clangd/bin', `clang-tidy${exe}`);
+	fs.mkdirSync(path.dirname(tidyDst), { recursive: true });
+	if (!fs.existsSync(tidyDst) || fs.statSync(tidyDst).size !== fs.statSync(stagedTidy).size) {
+		fs.copyFileSync(stagedTidy, tidyDst);
+	}
+}
 compileTsProject('extensions/rv-project');
