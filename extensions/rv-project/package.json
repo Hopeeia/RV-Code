@@ -44,7 +44,6 @@
 			{ "command": "rvProject.reloadWindow", "title": "%reloadWindow%", "category": "RV-Code", "icon": "$(refresh)" }
 		],
 		"customEditors": [{ "viewType": "rvcode.project", "displayName": "%editor%", "selector": [{ "filenamePattern": "*.rvprj" }], "priority": "default" }],
-		"languages": [{ "id": "json", "extensions": [".rvprj"] }],
 		"debuggers": [{ "type": "rvcode-hardware", "label": "%debug%", "languages": ["c", "cpp", "riscv"] }],
 		"jsonValidation": [{ "fileMatch": "**/*.rvprj", "url": "./schema/rvprj.schema.json" }],
 		"breakpoints": [{ "language": "c" }, { "language": "cpp" }, { "language": "riscv" }],

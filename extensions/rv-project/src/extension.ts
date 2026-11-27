@@ -23,8 +23,12 @@ import {
 	findMcuEntry,
 	generateBlankMainC,
 	generateBlankStartupS,
-	generateBlankLinkerScript
+	generateBlankLinkerScript,
+	generateQemuVirtMainC,
+	generateQemuVirtStartupS,
+	generateQemuVirtLinkerScript
 } from './mcuCatalog';
+import { DiscoveredToolchain, NewProjectCreationRequest, NewProjectView } from './newProjectView';
 
 interface BuildSettings {
 	targetProcessor?: {
@@ -246,8 +250,42 @@ function createDefaultBuildSettings(): BuildSettings {
 	};
 }
 
-function discoverToolchains(): ToolchainCandidate[] {
-	const knownRoots = [
+function discoverToolchains(extensionPath: string, ideRoot: string): DiscoveredToolchain[] {
+	const zh = isZhLanguage();
+	const bundledName = 'xpack-riscv-none-elf-gcc-15.2.0-1';
+	const bundledRoots = [
+		path.join(path.dirname(process.execPath), 'toolchain', bundledName),
+		path.join(path.resolve(vscode.env.appRoot, '../..'), 'toolchain', bundledName),
+		path.join(ideRoot, 'toolchain', bundledName),
+		path.join(ideRoot, '.build', 'rv-tools', 'toolchain', bundledName),
+		path.join(extensionPath, 'tools', 'toolchain', bundledName)
+	];
+	const candidates: DiscoveredToolchain[] = [];
+	const seen = new Set<string>();
+	const addIfValid = (item: DiscoveredToolchain) => {
+		const normalized = item.root.replaceAll('\\', '/');
+		const key = process.platform === 'win32' ? normalized.toLowerCase() : normalized;
+		if (seen.has(key)) { return; }
+		const binDir = fs.existsSync(path.join(normalized, 'bin')) ? path.join(normalized, 'bin') : normalized;
+		if (!fs.existsSync(binDir)) { return; }
+		seen.add(key);
+		candidates.push({ ...item, root: normalized });
+	};
+
+	for (const bundledRoot of bundledRoots) {
+		if (fs.existsSync(path.join(bundledRoot, 'bin', process.platform === 'win32' ? 'riscv-none-elf-gcc.exe' : 'riscv-none-elf-gcc'))) {
+			addIfValid({
+				label: zh ? '[内置] xPack RISC-V Embedded GCC 15.2.0-1 (riscv-none-elf-)' : '[Bundled] xPack RISC-V Embedded GCC 15.2.0-1 (riscv-none-elf-)',
+				root: bundledRoot,
+				prefix: 'riscv-none-elf-',
+				description: zh ? '随 RV-Code 内置解压到应用目录的 xPack RISC-V GCC 15.2.0-1' : 'Bundled xPack GNU RISC-V Embedded GCC 15.2.0-1 installed under RV-Code',
+				bundled: true
+			});
+			break;
+		}
+	}
+
+	const knownRoots: DiscoveredToolchain[] = [
 		{
 			label: 'WCH RISC-V Embedded GCC 12 (riscv-wch-elf-)',
 			root: 'C:/MounRiver/MounRiver_Studio3/resources/app/resources/win32/components/WCH/Toolchain/RISC-V Embedded GCC12',
@@ -279,7 +317,8 @@ function discoverToolchains(): ToolchainCandidate[] {
 			description: 'xPack GNU RISC-V Embedded GCC 12.5.0'
 		}
 	];
-	return knownRoots.filter(item => fs.existsSync(item.root));
+	for (const item of knownRoots) { addIfValid(item); }
+	return candidates;
 }
 
 function defaultBundledTools(ideRoot: string): ProjectConfiguration['tools'] {
@@ -474,7 +513,13 @@ const iconGear = '<svg class="mrs-icon" viewBox="0 0 16 16" fill="currentColor" 
 const iconFolder = '<svg class="mrs-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M1.5 3A1.5 1.5 0 0 1 3 1.5h3.1c.4 0 .8.2 1.1.5l.8 1h5A1.5 1.5 0 0 1 14.5 4.5v7A1.5 1.5 0 0 1 13 13H3a1.5 1.5 0 0 1-1.5-1.5V3z"/></svg>';
 const iconPlay = '<svg class="mrs-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 2.8v10.4L13 8 4 2.8z"/></svg>';
 
-function buildMounRiverPropertiesHtml(project: ProjectConfiguration, webview: vscode.Webview, extensionUri: vscode.Uri): string {
+function buildMounRiverPropertiesHtml(
+	project: ProjectConfiguration,
+	webview: vscode.Webview,
+	extensionUri: vscode.Uri,
+	toolchains: DiscoveredToolchain[] = [],
+	initialCategory?: string
+): string {
 	const nonce = randomBytes(16).toString('hex');
 	const resource = (name: string) => webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, 'media', name));
 	const speeds = [{ value: 'low', label: '低速' }, { value: 'medium', label: '中速' }, { value: 'high', label: '高速' }];
@@ -538,7 +583,6 @@ function buildMounRiverPropertiesHtml(project: ProjectConfiguration, webview: vs
 			</div>
 		</div>
 		<div class="mrs-topbar-right">
-			<button type="button" class="mrs-btn" data-action="json">编辑 .rvprj JSON</button>
 			<button type="button" class="mrs-btn mrs-btn-primary" data-action="build">${iconPlay}<span>编译固件</span></button>
 		</div>
 	</div>
@@ -942,13 +986,27 @@ function buildMounRiverPropertiesHtml(project: ProjectConfiguration, webview: vs
 					</div>
 					<div class="mrs-card">
 						<div class="mrs-field-group">
-							<label class="mrs-field-label" for="board">Target MCU / Board (如 CH32X035F8U6)</label>
+							<label class="mrs-field-label" for="mcu_preset">快速切换目标 MCU / 开发板（含 QEMU virt / WCH / 标准 RV32）</label>
+							<select id="mcu_preset">
+								<option value="">— 选择预设芯片 / 开发板以自动填充架构参数 —</option>
+								${MCU_CATALOG.map(m => `<option value="${escapeHtml(m.id)}" data-arch="${escapeHtml(m.arch)}" data-abi="${escapeHtml(m.abi)}" data-code-model="${escapeHtml(m.codeModel ?? 'default')}" ${m.id.toUpperCase() === project.target.board.toUpperCase() ? 'selected' : ''}>${escapeHtml(m.id)} · ${escapeHtml(m.core)} (${escapeHtml(m.arch)}/${escapeHtml(m.abi)})</option>`).join('')}
+							</select>
+						</div>
+						<div class="mrs-field-group">
+							<label class="mrs-field-label" for="board">Target MCU / Board (如 QEMU-virt-rv32, CH32X035F8U6)</label>
 							<input type="text" id="board" value="${escapeHtml(project.target.board)}" spellcheck="false">
+						</div>
+						<div class="mrs-field-group">
+							<label class="mrs-field-label" for="toolchain_preset">快速选择内置 / 本机已检测工具链</label>
+							<select id="toolchain_preset">
+								<option value="">— 选择已检测的 RISC-V GCC 工具链 —</option>
+								${toolchains.map(tc => `<option value="${escapeHtml(tc.root)}" data-prefix="${escapeHtml(tc.prefix)}" ${tc.root.toLowerCase() === (project.toolchain.root || '').replaceAll('\\', '/').toLowerCase() ? 'selected' : ''}>${escapeHtml(tc.label)} [${escapeHtml(tc.root)}]</option>`).join('')}
+							</select>
 						</div>
 						<div class="mrs-field-group">
 							<label class="mrs-field-label" for="root">Toolchain Root Directory</label>
 							<div class="mrs-inline-input">
-								<input type="text" id="root" value="${escapeHtml(project.toolchain.root)}" spellcheck="false">
+								<input type="text" id="root" value="${escapeHtml(project.toolchain.root)}" placeholder="请选择或浏览 RISC-V GCC 工具链目录" spellcheck="false">
 								<button type="button" class="mrs-btn" data-action="toolchain">浏览文件夹…</button>
 							</div>
 						</div>
@@ -1064,6 +1122,7 @@ function buildMounRiverPropertiesHtml(project: ProjectConfiguration, webview: vs
 		</div>
 	</div>
 
+	${initialCategory ? `<script nonce="${nonce}">window.__RV_INITIAL_CATEGORY__ = ${JSON.stringify(initialCategory)};</script>` : ''}
 	<script nonce="${nonce}" src="${resource('project.js')}"></script>
 </body>
 </html>`;
@@ -1113,6 +1172,11 @@ export function activate(context: vscode.ExtensionContext): void {
 	const toolchainItem = vscode.window.createStatusBarItem('rvcode.toolchain', vscode.StatusBarAlignment.Left, 121);
 	context.subscriptions.push(toolchainItem);
 	toolchainItem.name = vscode.l10n.t('RV-Code Toolchain');
+
+	const propertiesItem = vscode.window.createStatusBarItem('rvcode.properties', vscode.StatusBarAlignment.Left, 120);
+	context.subscriptions.push(propertiesItem);
+	propertiesItem.name = isZhLanguage() ? 'RV-Code 工程属性' : 'RV-Code Project Properties';
+	propertiesItem.command = 'rvProject.configure';
 
 	const memoryItem = vscode.window.createStatusBarItem('rvcode.memory', vscode.StatusBarAlignment.Left, 113);
 	context.subscriptions.push(memoryItem);
@@ -1203,12 +1267,15 @@ export function activate(context: vscode.ExtensionContext): void {
 			void vscode.commands.executeCommand('setContext', 'rvcode.projectToolbarState', state);
 		}
 		if (!project) {
-			projectItem.hide(); mcuItem.hide(); toolchainItem.hide(); memoryItem.hide(); sdiItem.hide();
+			projectItem.hide(); mcuItem.hide(); toolchainItem.hide(); propertiesItem.hide(); memoryItem.hide(); sdiItem.hide();
 			return;
 		}
 		projectItem.text = `$(circuit-board) ${path.basename(project.fsPath, '.rvprj')}`;
 		projectItem.tooltip = project.fsPath;
 		projectItem.show();
+		propertiesItem.text = isZhLanguage() ? '$(settings-gear) 工程属性' : '$(settings-gear) Project Properties';
+		propertiesItem.tooltip = isZhLanguage() ? '在独立窗口中打开工程属性配置' : 'Open Project Properties in a standalone window';
+		propertiesItem.show();
 
 		let configuration: ProjectConfiguration | undefined;
 		try {
@@ -1235,11 +1302,15 @@ export function activate(context: vscode.ExtensionContext): void {
 			mcuItem.tooltip = vscode.l10n.t('Target MCU: {0} (-march={1} -mabi={2} {3})', configuration.target.board, configuration.target.arch, configuration.target.abi, optLevel);
 			mcuItem.show();
 
-			const tcName = configuration.toolchain.prefix
-				? configuration.toolchain.prefix.replace(/-$/, '')
-				: path.basename(configuration.toolchain.root.replace(/[\\/]+$/, ''));
+			const tcRoot = (configuration.toolchain.root || '').trim();
+			const tcName = !tcRoot
+				? (isZhLanguage() ? '未配置工具链' : 'No Toolchain')
+				: (configuration.toolchain.prefix
+					? configuration.toolchain.prefix.replace(/-$/, '')
+					: path.basename(tcRoot.replace(/[\\/]+$/, '')));
 			toolchainItem.text = `$(tools) ${tcName}`;
-			toolchainItem.tooltip = configuration.toolchain.root;
+			toolchainItem.tooltip = tcRoot || (isZhLanguage() ? '点击选择 RISC-V GCC 工具链' : 'Click to select RISC-V GCC toolchain');
+			toolchainItem.command = 'rvProject.selectToolchain';
 			toolchainItem.show();
 
 			const root = path.dirname(project.fsPath);
@@ -1473,164 +1544,27 @@ export function activate(context: vscode.ExtensionContext): void {
 		}
 	};
 
-	// Command: Create New Project
-	context.subscriptions.push(vscode.commands.registerCommand('rvProject.create', guard(async () => {
-		const isZh = isZhLanguage();
-		const toMcuPickItem = (m: McuCatalogEntry): vscode.QuickPickItem & { mcu: McuCatalogEntry } => ({
-			label: `$(chip) ${m.id}`,
-			description: `${m.packageName} · ${m.flashKB}KB Flash / ${m.ramKB}KB SRAM · ${m.core}`,
-			detail: m.description,
-			mcu: m
-		});
-		const groupBySeries = (list: McuCatalogEntry[]): (vscode.QuickPickItem & { mcu?: McuCatalogEntry })[] => {
-			const items: (vscode.QuickPickItem & { mcu?: McuCatalogEntry })[] = [];
-			let lastSeries = '';
-			for (const m of list) {
-				if (m.series !== lastSeries) {
-					lastSeries = m.series;
-					items.push({ label: lastSeries, kind: vscode.QuickPickItemKind.Separator });
-				}
-				items.push(toMcuPickItem(m));
-			}
-			return items;
-		};
-
-		const ch32xList = WCH_MCU_CATALOG.filter(m => m.family === 'CH32X');
-		const ch32vList = WCH_MCU_CATALOG.filter(m => m.family === 'CH32V');
-		const ch5List = WCH_MCU_CATALOG.filter(m => m.family === 'CH5');
-
-		const category = await vscode.window.showQuickPick(
-			[
-				{
-					id: 'blank' as const,
-					label: isZh ? '$(new-file) 空白工程 (Blank Project)' : '$(new-file) Blank RISC-V Project',
-					description: isZh ? '仅创建最小工程框架 (main.c / startup.S / Link.ld)，不解压厂商 SDK' : 'Minimal scaffold (main.c / startup.S / Link.ld) without vendor SDK'
-				},
-				{
-					id: 'wch' as const,
-					label: isZh ? '$(chip) WCH (沁恒微电子)' : '$(chip) WCH (WinChipHead)',
-					description: isZh
-						? `CH32X** (${ch32xList.length}) / CH32V** (${ch32vList.length}) / CH5** (${ch5List.length}) — 共 ${WCH_MCU_CATALOG.length} 款`
-						: `CH32X** (${ch32xList.length}) / CH32V** (${ch32vList.length}) / CH5** (${ch5List.length}) — ${WCH_MCU_CATALOG.length} MCUs`
-				},
-				{
-					id: 'standard' as const,
-					label: isZh ? '$(circuit-board) 标准 RV32 MCU (Standard RISC-V 32-bit)' : '$(circuit-board) Standard RV32 MCU',
-					description: isZh
-						? `通用 RV32I / IMC / IMAC / IMAFC / EC 及 GD32VF103 / ESP32-C3 / C6 / FE310 / RP2350 / QEMU (${STANDARD_RV32_MCUS.length} 款)`
-						: `Generic RV32I / IMC / IMAC / IMAFC / EC, GD32VF103, ESP32-C3/C6, FE310, RP2350, QEMU (${STANDARD_RV32_MCUS.length})`
-				}
-			],
-			{
-				title: isZh ? '1/4: 选择工程类型 / 芯片厂商' : '1/4: Select Project Type / MCU Vendor',
-				placeHolder: isZh ? '选择空白工程、WCH 系列或标准 RV32 MCU' : 'Choose Blank Project, WCH, or Standard RV32 MCU'
-			}
-		);
-		if (!category) { return; }
-
-		let isBlank = category.id === 'blank';
-		let selectedMcu: McuCatalogEntry | undefined;
-
-		if (category.id === 'blank') {
-			const blankTargetItems: (vscode.QuickPickItem & { mcu?: McuCatalogEntry })[] = [
-				{ label: isZh ? '标准 RV32 目标配置' : 'Standard RV32 Targets', kind: vscode.QuickPickItemKind.Separator },
-				...STANDARD_RV32_MCUS.map(toMcuPickItem),
-				{ label: isZh ? 'WCH MCU 目标配置（仅设置架构参数，不解压 SDK）' : 'WCH MCU Targets (Config Only, No SDK)', kind: vscode.QuickPickItemKind.Separator },
-				...WCH_MCU_CATALOG.map(toMcuPickItem)
-			];
-			const pick = await vscode.window.showQuickPick(blankTargetItems, {
-				title: isZh ? '2/4: 选择空白工程目标架构 / MCU (默认: RV32IMAC)' : '2/4: Select Target ISA / MCU for Blank Project (Default: RV32IMAC)',
-				placeHolder: 'RV32IMAC'
-			});
-			if (!pick?.mcu) { return; }
-			selectedMcu = pick.mcu;
-		} else if (category.id === 'wch') {
-			const wchSub = await vscode.window.showQuickPick(
-				[
-					{
-						id: 'CH32X' as const,
-						label: `$(chip) CH32X** ${isZh ? '系列' : 'Series'}`,
-						description: isZh ? `CH32X035 / CH32X315 (${ch32xList.length} 款)` : `CH32X035 / CH32X315 (${ch32xList.length} MCUs)`
-					},
-					{
-						id: 'CH32V' as const,
-						label: `$(chip) CH32V** ${isZh ? '系列' : 'Series'}`,
-						description: isZh ? `CH32V00x / V103 / V20x / V30x / V317 / V4x7 (${ch32vList.length} 款)` : `CH32V00x / V103 / V20x / V30x / V317 / V4x7 (${ch32vList.length} MCUs)`
-					},
-					{
-						id: 'CH5' as const,
-						label: `$(chip) CH5** ${isZh ? '系列' : 'Series'}`,
-						description: isZh ? `CH564 / CH56x / CH57x / CH58x / CH59x (${ch5List.length} 款)` : `CH564 / CH56x / CH57x / CH58x / CH59x (${ch5List.length} MCUs)`
-					},
-					{
-						id: 'ALL' as const,
-						label: isZh ? `$(search) 全部 WCH MCU (${WCH_MCU_CATALOG.length} 款)` : `$(search) All WCH MCUs (${WCH_MCU_CATALOG.length})`,
-						description: isZh ? '在全部 CH32X** / CH32V** / CH5** 型号中直接搜索' : 'Search across all CH32X**, CH32V**, and CH5** MCUs'
-					}
-				],
-				{
-					title: isZh ? 'WCH: 选择芯片系列' : 'WCH: Select MCU Family',
-					placeHolder: isZh ? '选择 CH32X**、CH32V**、CH5** 或搜索全部' : 'Select CH32X**, CH32V**, CH5**, or All'
-				}
-			);
-			if (!wchSub) { return; }
-			const candidates = wchSub.id === 'CH32X' ? ch32xList
-				: wchSub.id === 'CH32V' ? ch32vList
-				: wchSub.id === 'CH5' ? ch5List
-				: WCH_MCU_CATALOG;
-			const pick = await vscode.window.showQuickPick(groupBySeries(candidates), {
-				title: isZh ? `2/4: 选择 WCH ${wchSub.id === 'ALL' ? '' : `${wchSub.id}** `}MCU 型号` : `2/4: Select WCH ${wchSub.id === 'ALL' ? '' : `${wchSub.id}** `}MCU`,
-				placeHolder: candidates[0]?.id ?? 'CH32X035F8U6',
-				matchOnDescription: true,
-				matchOnDetail: true
-			});
-			if (!pick?.mcu) { return; }
-			selectedMcu = pick.mcu;
-		} else {
-			const genericList = STANDARD_RV32_MCUS.filter(m => m.series === 'RV32' || m.series === 'RV32E');
-			const vendorList = STANDARD_RV32_MCUS.filter(m => m.series !== 'RV32' && m.series !== 'RV32E');
-			const stdItems: (vscode.QuickPickItem & { mcu?: McuCatalogEntry })[] = [
-				{ label: isZh ? '通用标准 RV32 ISA' : 'Generic Standard RV32 ISA', kind: vscode.QuickPickItemKind.Separator },
-				...genericList.map(toMcuPickItem),
-				{ label: isZh ? '常见标准 RV32 MCU / 开发板' : 'Standard RV32 MCUs / Boards', kind: vscode.QuickPickItemKind.Separator },
-				...vendorList.map(toMcuPickItem)
-			];
-			const pick = await vscode.window.showQuickPick(stdItems, {
-				title: isZh ? '2/4: 选择标准 RV32 MCU 型号' : '2/4: Select Standard RV32 MCU',
-				placeHolder: 'RV32IMAC',
-				matchOnDescription: true,
-				matchOnDetail: true
-			});
-			if (!pick?.mcu) { return; }
-			selectedMcu = pick.mcu;
+	// Standalone New Project Wizard Window (explicit MCU & toolchain selection, no pre-filled default toolchain)
+	const createProjectFromRequest = async (req: NewProjectCreationRequest): Promise<void> => {
+		const selectedMcu = findMcuEntry(req.mcuId);
+		if (!selectedMcu) {
+			throw new Error(isZhLanguage() ? `未找到目标芯片或开发板：${req.mcuId}` : `Unknown target MCU or board: ${req.mcuId}`);
 		}
-
-		const folderUris = await vscode.window.showOpenDialog({
-			canSelectFiles: false,
-			canSelectFolders: true,
-			canSelectMany: false,
-			openLabel: vscode.l10n.t('Select Project Destination Folder'),
-			title: isZh ? '3/4: 选择新工程保存目录' : '3/4: Select Destination Folder for New Project'
-		});
-		if (!folderUris || folderUris.length === 0) { return; }
-		const targetFolder = folderUris[0].fsPath;
-
-		const defaultName = path.basename(targetFolder).replace(/[^A-Za-z0-9_-]/g, '_') || selectedMcu.id.replace(/[^A-Za-z0-9_-]/g, '_');
-		const projectName = await vscode.window.showInputBox({
-			title: isZh ? '4/4: 输入工程名称' : '4/4: Enter Project Name',
-			value: /^[A-Za-z_]/.test(defaultName) ? defaultName : `Project_${defaultName}`,
-			validateInput: val => /^[A-Za-z_][A-Za-z0-9_-]*$/.test(val) ? undefined : vscode.l10n.t('Project name must start with a letter or underscore and contain only letters, digits, underscores or hyphens.')
-		});
-		if (!projectName) { return; }
+		const targetFolder = req.targetFolder.trim();
+		const projectName = req.projectName.trim();
+		if (!targetFolder || !projectName) {
+			throw new Error(isZhLanguage() ? '工程名称和保存目录不能为空。' : 'Project name and destination folder are required.');
+		}
+		fs.mkdirSync(targetFolder, { recursive: true });
 
 		const hasMain = fs.existsSync(path.join(targetFolder, 'User/main.c')) || fs.existsSync(path.join(targetFolder, 'src/Main.c'));
 		let extractedSdk = false;
-		if (!isBlank && selectedMcu.templateZip && fs.existsSync(selectedMcu.templateZip) && !hasMain) {
+		if (!req.isBlank && !selectedMcu.isQemuVirt && selectedMcu.templateZip && fs.existsSync(selectedMcu.templateZip) && !hasMain) {
 			await extractArchive(selectedMcu.templateZip, targetFolder);
 			extractedSdk = true;
 		}
 
-		if (isBlank || !extractedSdk) {
+		if (selectedMcu.isQemuVirt || req.isBlank || !extractedSdk) {
 			const userDir = path.join(targetFolder, 'User');
 			const startupDir = path.join(targetFolder, 'Startup');
 			const ldDir = path.join(targetFolder, 'Ld');
@@ -1641,23 +1575,33 @@ export function activate(context: vscode.ExtensionContext): void {
 			const startupPath = path.join(startupDir, 'startup.S');
 			const linkPath = path.join(ldDir, 'Link.ld');
 			if (!hasMain && !fs.existsSync(mainPath)) {
-				fs.writeFileSync(mainPath, generateBlankMainC(projectName, selectedMcu.id), 'utf8');
+				fs.writeFileSync(
+					mainPath,
+					selectedMcu.isQemuVirt
+						? generateQemuVirtMainC(projectName, selectedMcu.id)
+						: generateBlankMainC(projectName, selectedMcu.id),
+					'utf8'
+				);
 			}
 			if (!fs.existsSync(startupPath) && fs.readdirSync(startupDir).every(f => !f.toLowerCase().endsWith('.s'))) {
-				fs.writeFileSync(startupPath, generateBlankStartupS(), 'utf8');
+				fs.writeFileSync(
+					startupPath,
+					selectedMcu.isQemuVirt ? generateQemuVirtStartupS() : generateBlankStartupS(),
+					'utf8'
+				);
 			}
 			if (!fs.existsSync(linkPath)) {
-				fs.writeFileSync(linkPath, generateBlankLinkerScript(selectedMcu.flashKB, selectedMcu.ramKB), 'utf8');
+				fs.writeFileSync(
+					linkPath,
+					selectedMcu.isQemuVirt
+						? generateQemuVirtLinkerScript(selectedMcu.ramKB)
+						: generateBlankLinkerScript(selectedMcu.flashKB, selectedMcu.ramKB),
+					'utf8'
+				);
 			}
 		}
 
 		const layout = detectWchLayout(targetFolder);
-		const discoveredToolchains = discoverToolchains();
-		const selectedTc = discoveredToolchains[0] ?? {
-			root: 'E:/ToolChains/xpack-riscv-none-elf-gcc-15.2.0-1',
-			prefix: ''
-		};
-
 		const buildSettings = createDefaultBuildSettings();
 		if (selectedMcu.codeModel && selectedMcu.codeModel !== 'default' && buildSettings.targetProcessor) {
 			buildSettings.targetProcessor.codeModel = selectedMcu.codeModel;
@@ -1676,8 +1620,8 @@ export function activate(context: vscode.ExtensionContext): void {
 				abi: selectedMcu.abi
 			},
 			toolchain: {
-				root: selectedTc.root,
-				prefix: selectedTc.prefix
+				root: req.toolchainRoot.replaceAll('\\', '/'),
+				prefix: req.toolchainPrefix
 			},
 			build: {
 				directory: 'Build/Debug',
@@ -1696,7 +1640,7 @@ export function activate(context: vscode.ExtensionContext): void {
 				cStandard: 99,
 				cppStandard: 17
 			},
-			defines: isBlank ? [] : [selectedMcu.series],
+			defines: (req.isBlank && !selectedMcu.isQemuVirt) ? [] : [selectedMcu.series],
 			buildSettings,
 			tools: defaultBundledTools(ideRoot)
 		};
@@ -1717,7 +1661,24 @@ export function activate(context: vscode.ExtensionContext): void {
 		currentProject = rvprjUri;
 		await context.workspaceState.update('rvcode.activeProject', currentProject.toString());
 		await updateStatus();
-		await vscode.commands.executeCommand('vscode.openWith', rvprjUri, 'rvcode.project');
+		const mainCandidate = path.join(targetFolder, 'User', 'main.c');
+		if (fs.existsSync(mainCandidate)) {
+			const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(mainCandidate));
+			await vscode.window.showTextDocument(doc);
+		}
+	};
+
+	const newProjectView = new NewProjectView(
+		context.extensionUri,
+		() => discoverToolchains(context.extensionPath, ideRoot),
+		isZhLanguage,
+		createProjectFromRequest
+	);
+	context.subscriptions.push(newProjectView);
+
+	// Command: Create New Project (opens standalone configuration window)
+	context.subscriptions.push(vscode.commands.registerCommand('rvProject.create', guard(async () => {
+		await newProjectView.open();
 	})));
 
 	// Command: Open Existing .rvprj or WCH EVT Example Folder
@@ -1753,7 +1714,7 @@ export function activate(context: vscode.ExtensionContext): void {
 			currentProject = picked;
 			await context.workspaceState.update('rvcode.activeProject', currentProject.toString());
 			await updateStatus();
-			await vscode.commands.executeCommand('vscode.openWith', picked, 'rvcode.project');
+			await openProjectPropertiesWindow(picked);
 			return;
 		}
 
@@ -1762,17 +1723,13 @@ export function activate(context: vscode.ExtensionContext): void {
 		const folderPath = folderUri.fsPath;
 		const existingRvprj = fs.readdirSync(folderPath).find((f: string) => f.endsWith('.rvprj'));
 		let targetRvprjPath: string;
+		let createdFreshRvprj = false;
 
 		if (existingRvprj) {
 			targetRvprjPath = path.join(folderPath, existingRvprj);
 		} else {
 			const layout = detectWchLayout(folderPath);
 			const mcuEntry = findMcuEntry(layout.mcuId) ?? MCU_CATALOG[0];
-			const discoveredToolchains = discoverToolchains();
-			const selectedTc = discoveredToolchains[0] ?? {
-				root: 'E:/ToolChains/xpack-riscv-none-elf-gcc-15.2.0-1',
-				prefix: ''
-			};
 			const rawName = path.basename(folderPath).replace(/[^A-Za-z0-9_-]/g, '_') || 'WCH_Project';
 			const projName = /^[A-Za-z_]/.test(rawName) ? rawName : `Project_${rawName}`;
 			const buildSettings = createDefaultBuildSettings();
@@ -1792,8 +1749,8 @@ export function activate(context: vscode.ExtensionContext): void {
 					abi: mcuEntry.abi
 				},
 				toolchain: {
-					root: selectedTc.root,
-					prefix: selectedTc.prefix
+					root: '',
+					prefix: ''
 				},
 				build: {
 					directory: 'Build/Debug',
@@ -1818,6 +1775,7 @@ export function activate(context: vscode.ExtensionContext): void {
 			};
 			targetRvprjPath = path.join(folderPath, `${projName}.rvprj`);
 			fs.writeFileSync(targetRvprjPath, JSON.stringify(config, null, '\t') + '\n', 'utf8');
+			createdFreshRvprj = true;
 		}
 
 		const inWorkspace = (vscode.workspace.workspaceFolders ?? []).some(
@@ -1831,7 +1789,9 @@ export function activate(context: vscode.ExtensionContext): void {
 		currentProject = vscode.Uri.file(targetRvprjPath);
 		await context.workspaceState.update('rvcode.activeProject', currentProject.toString());
 		await updateStatus();
-		await vscode.commands.executeCommand('vscode.openWith', currentProject, 'rvcode.project');
+		if (createdFreshRvprj) {
+			await openProjectPropertiesWindow(currentProject, 'mcu');
+		}
 	})));
 
 	// Command: Select Target MCU
@@ -1841,11 +1801,15 @@ export function activate(context: vscode.ExtensionContext): void {
 		const isZh = isZhLanguage();
 		const toItem = (m: McuCatalogEntry): vscode.QuickPickItem & { mcu: McuCatalogEntry } => ({
 			label: `$(chip) ${m.id}`,
-			description: `${m.packageName} · ${m.flashKB}KB Flash / ${m.ramKB}KB SRAM (-march=${m.arch} -mabi=${m.abi})`,
+			description: m.isQemuVirt
+				? `${m.packageName} · ${Math.round(m.ramKB / 1024)}MB RAM (-march=${m.arch} -mabi=${m.abi})`
+				: `${m.packageName} · ${m.flashKB}KB Flash / ${m.ramKB}KB SRAM (-march=${m.arch} -mabi=${m.abi})`,
 			detail: `${m.core} — ${m.description}`,
 			mcu: m
 		});
 		const items: (vscode.QuickPickItem & { mcu?: McuCatalogEntry })[] = [
+			{ label: 'QEMU virt (RISC-V Simulation)', kind: vscode.QuickPickItemKind.Separator },
+			...STANDARD_RV32_MCUS.filter(m => m.isQemuVirt).map(toItem),
 			{ label: 'WCH — CH32X**', kind: vscode.QuickPickItemKind.Separator },
 			...WCH_MCU_CATALOG.filter(m => m.family === 'CH32X').map(toItem),
 			{ label: 'WCH — CH32V**', kind: vscode.QuickPickItemKind.Separator },
@@ -1853,7 +1817,7 @@ export function activate(context: vscode.ExtensionContext): void {
 			{ label: 'WCH — CH5**', kind: vscode.QuickPickItemKind.Separator },
 			...WCH_MCU_CATALOG.filter(m => m.family === 'CH5').map(toItem),
 			{ label: isZh ? '标准 RV32 MCU' : 'Standard RV32 MCU', kind: vscode.QuickPickItemKind.Separator },
-			...STANDARD_RV32_MCUS.map(toItem)
+			...STANDARD_RV32_MCUS.filter(m => !m.isQemuVirt).map(toItem)
 		];
 		const picked = await vscode.window.showQuickPick(items, {
 			placeHolder: vscode.l10n.t('Select Target RISC-V MCU for {0}', path.basename(project.fsPath)),
@@ -1867,6 +1831,15 @@ export function activate(context: vscode.ExtensionContext): void {
 				arch: picked.mcu!.arch,
 				abi: picked.mcu!.abi
 			};
+			if (picked.mcu!.codeModel && picked.mcu!.codeModel !== 'default') {
+				config.buildSettings = {
+					...config.buildSettings,
+					targetProcessor: {
+						...config.buildSettings?.targetProcessor,
+						codeModel: picked.mcu!.codeModel
+					}
+				};
+			}
 		});
 	})()));
 
@@ -1874,7 +1847,7 @@ export function activate(context: vscode.ExtensionContext): void {
 	context.subscriptions.push(vscode.commands.registerCommand('rvProject.selectToolchain', (uri?: vscode.Uri) => guard(async () => {
 		const project = await selectProject(uri);
 		if (!project) { return; }
-		const candidates = discoverToolchains();
+		const candidates = discoverToolchains(context.extensionPath, ideRoot);
 		const items: (vscode.QuickPickItem & { candidate?: ToolchainCandidate; browse?: boolean })[] = [
 			...candidates.map(c => ({
 				label: `$(tools) ${c.label}`,
@@ -2042,224 +2015,341 @@ export function activate(context: vscode.ExtensionContext): void {
 			],
 			{
 				title: isZh ? '切换 RV-Code 显示语言' : 'Switch RV-Code Display Language',
-				placeHolder: isZh ? '选择语言后将自动重新加载窗口生效' : 'Window will reload automatically after selecting a language'
+				placeHolder: isZh ? '选择语言后将重启 RV-Code 使界面语言生效' : 'RV-Code will restart to apply the selected display language'
 			}
 		);
 		if (!pick) { return; }
-		await vscode.workspace.getConfiguration('rvcode').update('language', pick.id, vscode.ConfigurationTarget.Global);
+		await vscode.workspace.getConfiguration('rvcode').update('language', 'auto', vscode.ConfigurationTarget.Global);
 		updateIdeLocale(pick.id);
-		await vscode.commands.executeCommand('workbench.action.reloadWindow');
+		const command = pick.id === 'zh-cn' ? 'workbench.action.setLanguageChinese' : 'workbench.action.setLanguageEnglish';
+		try {
+			await vscode.commands.executeCommand(command);
+		} catch {
+			await vscode.commands.executeCommand('workbench.action.reloadWindow');
+		}
 	})));
 
 	context.subscriptions.push(vscode.commands.registerCommand('rvProject.reloadWindow', guard(async () => {
 		await vscode.commands.executeCommand('workbench.action.reloadWindow');
 	})));
 
-	context.subscriptions.push(vscode.commands.registerCommand('rvProject.configure', (uri?: vscode.Uri) => guard(async () => {
-		const project = await selectProject(uri);
-		if (project) { await vscode.commands.executeCommand('vscode.openWith', project, 'rvcode.project'); }
-	})()));
+	// Standalone Project Properties Window Manager
+	const propertiesPanels = new Map<string, vscode.WebviewPanel>();
+	const openProjectPropertiesWindow = async (projectUri: vscode.Uri, initialCategory?: string): Promise<void> => {
+		const key = projectKey(projectUri);
+		const existing = propertiesPanels.get(key);
+		if (existing) {
+			existing.reveal(undefined, false);
+			return;
+		}
+		const media = vscode.Uri.joinPath(context.extensionUri, 'media');
+		const panel = vscode.window.createWebviewPanel(
+			'rvcode.projectProperties',
+			isZhLanguage() ? `${path.basename(projectUri.fsPath, '.rvprj')} — 工程属性` : `${path.basename(projectUri.fsPath, '.rvprj')} — Project Properties`,
+			{ viewColumn: vscode.ViewColumn.Active, preserveFocus: false },
+			{ enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [media] }
+		);
+		panel.iconPath = vscode.Uri.joinPath(media, 'rv-code-icon.png');
+		propertiesPanels.set(key, panel);
 
-	context.subscriptions.push(vscode.window.registerCustomEditorProvider('rvcode.project', {
-		async resolveCustomTextEditor(document, panel): Promise<void> {
-			panel.webview.options = { enableScripts: true, localResourceRoots: [vscode.Uri.joinPath(context.extensionUri, 'media')] };
-			const render = () => {
-				try {
-					const project: ProjectConfiguration = JSON.parse(document.getText());
-					panel.webview.html = buildMounRiverPropertiesHtml(project, panel.webview, context.extensionUri);
-				} catch (error) {
-					panel.webview.html = `<html><body><p>${escapeHtml(vscode.l10n.t('Invalid project configuration: {0}. Use Reopen Editor With… → Text Editor to repair the JSON.', error instanceof Error ? error.message : String(error)))}</p></body></html>`;
+		const render = async (cat?: string) => {
+			try {
+				const raw = await fs.promises.readFile(projectUri.fsPath, 'utf8');
+				const project: ProjectConfiguration = JSON.parse(raw);
+				const toolchains = discoverToolchains(context.extensionPath, ideRoot);
+				panel.webview.html = buildMounRiverPropertiesHtml(project, panel.webview, context.extensionUri, toolchains, cat);
+			} catch (error) {
+				panel.webview.html = `<html><body><p>${escapeHtml(vscode.l10n.t('Invalid project configuration: {0}. Use Reopen Editor With… → Text Editor to repair the JSON.', error instanceof Error ? error.message : String(error)))}</p></body></html>`;
+			}
+		};
+
+		const messages = panel.webview.onDidReceiveMessage((message: EditorMessage) => guard(async () => {
+			const raw = await fs.promises.readFile(projectUri.fsPath, 'utf8');
+			const project: ProjectConfiguration = JSON.parse(raw);
+
+			if (message.type === 'resetDefaults') {
+				project.buildSettings = createDefaultBuildSettings();
+				await fs.promises.writeFile(projectUri.fsPath, JSON.stringify(project, null, '\t') + '\n', 'utf8');
+				await render();
+				await updateStatus();
+				await panel.webview.postMessage({ status: vscode.l10n.t('Restored MounRiver default build settings.') });
+				return;
+			}
+
+			if (message.type === 'toolchain') {
+				const selection = (await vscode.window.showOpenDialog({ canSelectFiles: false, canSelectFolders: true, canSelectMany: false }))?.[0];
+				if (!selection) { return; }
+				message.values.root = selection.fsPath.replaceAll('\\', '/');
+				message.values.prefix = '';
+			} else if (message.type === 'browseStartup') {
+				const selection = (await vscode.window.showOpenDialog({
+					canSelectFiles: true, canSelectFolders: false, canSelectMany: false,
+					defaultUri: vscode.Uri.file(path.dirname(projectUri.fsPath)),
+					filters: { 'Assembly Startup': ['S', 's'] }
+				}))?.[0];
+				if (!selection) { return; }
+				message.values.startupFile = normalizeRel(path.dirname(projectUri.fsPath), selection.fsPath);
+			} else if (message.type === 'browseLinker') {
+				const selection = (await vscode.window.showOpenDialog({
+					canSelectFiles: true, canSelectFolders: false, canSelectMany: false,
+					defaultUri: vscode.Uri.file(path.dirname(projectUri.fsPath)),
+					filters: { 'Linker Script': ['ld'] }
+				}))?.[0];
+				if (!selection) { return; }
+				message.values.script = normalizeRel(path.dirname(projectUri.fsPath), selection.fsPath);
+			}
+
+			const values = message.values;
+			const lines = (id: string) => (values[id] ?? '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+			const bool = (id: string) => values[id] === 'true';
+			if ('download_speed' in values) {
+				project.download = { speed: probeSpeed(values.download_speed), erase: bool('download_erase'), runAfterFlash: bool('download_run') };
+			}
+			if ('debug_speed' in values) {
+				project.debug = {
+					speed: probeSpeed(values.debug_speed), downloadBeforeDebug: bool('debug_download'),
+					resetOnAttach: bool('debug_reset'), connectUnderReset: bool('debug_underReset')
+				};
+			}
+
+			project.name = values.name || project.name;
+			project.target = {
+				...project.target,
+				board: values.board || project.target.board,
+				arch: values.arch || project.target.arch,
+				abi: values.abi || project.target.abi
+			};
+			project.toolchain = {
+				...project.toolchain,
+				root: (values.root ?? '').replaceAll('\\', '/'),
+				prefix: values.prefix ?? ''
+			};
+			project.build = {
+				...project.build,
+				directory: values.directory || project.build.directory,
+				type: values.type || project.build.type,
+				generator: values.generator || project.build.generator
+			};
+			project.linker = { ...project.linker, script: values.script || project.linker.script };
+			const startupFile = (values.startupFile ?? '').trim().replace(/\\/g, '/');
+			project.files = {
+				...project.files,
+				startupFile: startupFile || undefined,
+				sourceDirectories: lines('sources').length ? lines('sources') : project.files.sourceDirectories,
+				includeDirectories: lines('includes'),
+				exclude: lines('exclude')
+			};
+			project.defines = lines('defines');
+			project.language = {
+				cStandard: Number(values.cStandard || 99),
+				cppStandard: Number(values.cppStandard || 17)
+			};
+
+			project.buildSettings = {
+				targetProcessor: {
+					codeModel: values.tp_codeModel || 'default',
+					smallDataLimit: Number(values.tp_smallDataLimit ?? 8),
+					saveRestore: bool('tp_saveRestore'),
+					otherTargetFlags: (values.tp_otherTargetFlags ?? '').trim()
+				},
+				optimization: {
+					level: values.opt_level || '-Os',
+					messageLength: bool('opt_messageLength'),
+					signedChar: bool('opt_signedChar'),
+					functionSections: bool('opt_functionSections'),
+					dataSections: bool('opt_dataSections'),
+					noCommon: bool('opt_noCommon'),
+					noInlineFunctions: bool('opt_noInlineFunctions'),
+					freestanding: bool('opt_freestanding'),
+					noBuiltin: bool('opt_noBuiltin'),
+					singlePrecisionConstant: bool('opt_singlePrecisionConstant'),
+					pic: bool('opt_pic'),
+					lto: bool('opt_lto'),
+					noMoveLoopInvariants: bool('opt_noMoveLoopInvariants'),
+					highcodeGenSectionName: bool('opt_highcodeGenSectionName'),
+					wchSoftLib: bool('opt_wchSoftLib'),
+					pipe: bool('opt_pipe'),
+					noShowCaret: bool('opt_noShowCaret'),
+					otherFlags: (values.opt_otherFlags ?? '').trim()
+				},
+				warnings: {
+					allWarnings: bool('warn_allWarnings'),
+					extraWarnings: bool('warn_extraWarnings'),
+					unusedWarning: bool('warn_unusedWarning'),
+					uninitializedWarning: bool('warn_uninitializedWarning'),
+					missingDeclarations: bool('warn_missingDeclarations'),
+					pointerArith: bool('warn_pointerArith'),
+					shadow: bool('warn_shadow'),
+					pedantic: bool('warn_pedantic'),
+					warningsAsErrors: bool('warn_warningsAsErrors'),
+					inhibitAllWarnings: bool('warn_inhibitAllWarnings'),
+					otherFlags: (values.warn_otherFlags ?? '').trim()
+				},
+				debugging: {
+					level: values.dbg_level || '-g',
+					format: values.dbg_format || 'default',
+					otherFlags: (values.dbg_otherFlags ?? '').trim()
+				},
+				assembler: {
+					defines: lines('asm_defines'),
+					includeDirectories: lines('asm_includes'),
+					otherFlags: (values.asm_otherFlags ?? '').trim()
+				},
+				cCompiler: {
+					gnuExtensions: bool('c_gnuExtensions'),
+					otherFlags: (values.c_otherFlags ?? '').trim()
+				},
+				linker: {
+					nostartfiles: bool('ld_nostartfiles'),
+					nodefaultlibs: bool('ld_nodefaultlibs'),
+					nostdlib: bool('ld_nostdlib'),
+					gcSections: bool('ld_gcSections'),
+					printGcSections: bool('ld_printGcSections'),
+					libraries: lines('ld_libraries'),
+					libraryPaths: lines('ld_libraryPaths'),
+					linkerFlags: lines('ld_linkerFlags'),
+					otherObjects: lines('ld_otherObjects'),
+					crossReference: bool('ld_crossReference'),
+					printMap: bool('ld_printMap'),
+					useNewlibNano: bool('ld_useNewlibNano'),
+					printfFloat: bool('ld_printfFloat'),
+					scanfFloat: bool('ld_scanfFloat'),
+					useNosys: bool('ld_useNosys'),
+					verbose: bool('ld_verbose'),
+					printMemoryUsage: bool('ld_printMemoryUsage'),
+					otherFlags: (values.ld_otherFlags ?? '').trim()
+				},
+				flashImage: {
+					format: values.fi_format || 'ihex'
+				},
+				listing: {
+					enabled: bool('lst_enabled'),
+					allHeaders: bool('lst_allHeaders'),
+					demangle: bool('lst_demangle'),
+					disassemble: bool('lst_disassemble'),
+					source: bool('lst_source'),
+					lineNumbers: bool('lst_lineNumbers'),
+					wide: bool('lst_wide')
 				}
 			};
-			const changes = vscode.workspace.onDidChangeTextDocument(event => {
-				if (event.contentChanges.length && event.document.uri.toString() === document.uri.toString()) { render(); }
-			});
-			const messages = panel.webview.onDidReceiveMessage((message: EditorMessage) => guard(async () => {
-				if (message.type === 'json') { await vscode.commands.executeCommand('vscode.openWith', document.uri, 'default'); return; }
 
-				const project: ProjectConfiguration = JSON.parse(document.getText());
+			project.tools = { ...project.tools };
+			for (const id of ['cmake', 'ninja', 'make', 'clangTidy', 'clangd'] as const) {
+				if (values[id]) { project.tools[id] = values[id]; } else { delete project.tools[id]; }
+			}
+			await fs.promises.writeFile(projectUri.fsPath, JSON.stringify(project, null, '\t') + '\n', 'utf8');
+			if (message.type === 'toolchain' || message.type === 'browseStartup' || message.type === 'browseLinker') {
+				await render();
+			}
+			await panel.webview.postMessage({ status: vscode.l10n.t('Configuration applied.') });
+			await updateStatus();
+			if (!running(projectUri)) {
+				void languageService.refresh(projectUri);
+			}
+			if (message.type === 'build' || message.type === 'analyze') { await execute(message.type, projectUri); }
+		})());
 
-				if (message.type === 'resetDefaults') {
-					project.buildSettings = createDefaultBuildSettings();
-					const edit = new vscode.WorkspaceEdit();
-					edit.replace(document.uri, new vscode.Range(document.positionAt(0), document.positionAt(document.getText().length)), JSON.stringify(project, null, '\t') + '\n');
-					await vscode.workspace.applyEdit(edit);
-					await document.save();
-					render();
-					await panel.webview.postMessage({ status: vscode.l10n.t('Restored MounRiver default build settings.') });
-					return;
+		panel.onDidDispose(() => {
+			messages.dispose();
+			if (propertiesPanels.get(key) === panel) {
+				propertiesPanels.delete(key);
+			}
+		});
+
+		await render(initialCategory);
+		// Pop out into a dedicated independent OS window.
+		try {
+			await vscode.commands.executeCommand('workbench.action.moveEditorToNewWindow');
+		} catch {
+			// Fallback to active editor group if auxiliary windows are unsupported.
+		}
+	};
+
+	context.subscriptions.push(new vscode.Disposable(() => {
+		for (const panel of propertiesPanels.values()) { panel.dispose(); }
+		propertiesPanels.clear();
+	}));
+
+	context.subscriptions.push(vscode.commands.registerCommand('rvProject.configure', (uri?: vscode.Uri) => guard(async () => {
+		const project = await selectProject(uri);
+		if (project) { await openProjectPropertiesWindow(project); }
+	})()));
+
+	// Default custom readonly editor for *.rvprj so clicking a .rvprj file never opens it as raw JSON.
+	context.subscriptions.push(vscode.window.registerCustomEditorProvider('rvcode.project', {
+		openCustomDocument(uri: vscode.Uri): vscode.CustomDocument {
+			return { uri, dispose: () => { } };
+		},
+		async resolveCustomEditor(document: vscode.CustomDocument, panel: vscode.WebviewPanel): Promise<void> {
+			panel.webview.options = { enableScripts: true, localResourceRoots: [vscode.Uri.joinPath(context.extensionUri, 'media')] };
+			const renderSummary = async () => {
+				const zh = isZhLanguage();
+				const nonce = randomBytes(16).toString('hex');
+				let project: ProjectConfiguration | undefined;
+				let parseErr = '';
+				try {
+					project = JSON.parse(await fs.promises.readFile(document.uri.fsPath, 'utf8'));
+				} catch (error) {
+					parseErr = error instanceof Error ? error.message : String(error);
 				}
-
-				if (message.type === 'toolchain') {
-					const selection = (await vscode.window.showOpenDialog({ canSelectFiles: false, canSelectFolders: true, canSelectMany: false }))?.[0];
-					if (!selection) { return; }
-					message.values.root = selection.fsPath.replaceAll('\\', '/');
-					message.values.prefix = '';
-				} else if (message.type === 'browseStartup') {
-					const selection = (await vscode.window.showOpenDialog({
-						canSelectFiles: true, canSelectFolders: false, canSelectMany: false,
-						defaultUri: vscode.Uri.file(path.dirname(document.uri.fsPath)),
-						filters: { 'Assembly Startup': ['S', 's'] }
-					}))?.[0];
-					if (!selection) { return; }
-					message.values.startupFile = normalizeRel(path.dirname(document.uri.fsPath), selection.fsPath);
-				} else if (message.type === 'browseLinker') {
-					const selection = (await vscode.window.showOpenDialog({
-						canSelectFiles: true, canSelectFolders: false, canSelectMany: false,
-						defaultUri: vscode.Uri.file(path.dirname(document.uri.fsPath)),
-						filters: { 'Linker Script': ['ld'] }
-					}))?.[0];
-					if (!selection) { return; }
-					message.values.script = normalizeRel(path.dirname(document.uri.fsPath), selection.fsPath);
-				}
-
-				const values = message.values;
-				const lines = (id: string) => (values[id] ?? '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
-				const bool = (id: string) => values[id] === 'true';
-				if ('download_speed' in values) {
-					project.download = { speed: probeSpeed(values.download_speed), erase: bool('download_erase'), runAfterFlash: bool('download_run') };
-				}
-				if ('debug_speed' in values) {
-					project.debug = {
-						speed: probeSpeed(values.debug_speed), downloadBeforeDebug: bool('debug_download'),
-						resetOnAttach: bool('debug_reset'), connectUnderReset: bool('debug_underReset')
-					};
-				}
-
-				project.name = values.name || project.name;
-				project.target = {
-					...project.target,
-					board: values.board || project.target.board,
-					arch: values.arch || project.target.arch,
-					abi: values.abi || project.target.abi
-				};
-				project.toolchain = {
-					...project.toolchain,
-					root: values.root || project.toolchain.root,
-					prefix: values.prefix ?? ''
-				};
-				project.build = {
-					...project.build,
-					directory: values.directory || project.build.directory,
-					type: values.type || project.build.type,
-					generator: values.generator || project.build.generator
-				};
-				project.linker = { ...project.linker, script: values.script || project.linker.script };
-				const startupFile = (values.startupFile ?? '').trim().replace(/\\/g, '/');
-				project.files = {
-					...project.files,
-					startupFile: startupFile || undefined,
-					sourceDirectories: lines('sources').length ? lines('sources') : project.files.sourceDirectories,
-					includeDirectories: lines('includes'),
-					exclude: lines('exclude')
-				};
-				project.defines = lines('defines');
-				project.language = {
-					cStandard: Number(values.cStandard || 99),
-					cppStandard: Number(values.cppStandard || 17)
-				};
-
-				project.buildSettings = {
-					targetProcessor: {
-						codeModel: values.tp_codeModel || 'default',
-						smallDataLimit: Number(values.tp_smallDataLimit ?? 8),
-						saveRestore: bool('tp_saveRestore'),
-						otherTargetFlags: (values.tp_otherTargetFlags ?? '').trim()
-					},
-					optimization: {
-						level: values.opt_level || '-Os',
-						messageLength: bool('opt_messageLength'),
-						signedChar: bool('opt_signedChar'),
-						functionSections: bool('opt_functionSections'),
-						dataSections: bool('opt_dataSections'),
-						noCommon: bool('opt_noCommon'),
-						noInlineFunctions: bool('opt_noInlineFunctions'),
-						freestanding: bool('opt_freestanding'),
-						noBuiltin: bool('opt_noBuiltin'),
-						singlePrecisionConstant: bool('opt_singlePrecisionConstant'),
-						pic: bool('opt_pic'),
-						lto: bool('opt_lto'),
-						noMoveLoopInvariants: bool('opt_noMoveLoopInvariants'),
-						highcodeGenSectionName: bool('opt_highcodeGenSectionName'),
-						wchSoftLib: bool('opt_wchSoftLib'),
-						pipe: bool('opt_pipe'),
-						noShowCaret: bool('opt_noShowCaret'),
-						otherFlags: (values.opt_otherFlags ?? '').trim()
-					},
-					warnings: {
-						allWarnings: bool('warn_allWarnings'),
-						extraWarnings: bool('warn_extraWarnings'),
-						unusedWarning: bool('warn_unusedWarning'),
-						uninitializedWarning: bool('warn_uninitializedWarning'),
-						missingDeclarations: bool('warn_missingDeclarations'),
-						pointerArith: bool('warn_pointerArith'),
-						shadow: bool('warn_shadow'),
-						pedantic: bool('warn_pedantic'),
-						warningsAsErrors: bool('warn_warningsAsErrors'),
-						inhibitAllWarnings: bool('warn_inhibitAllWarnings'),
-						otherFlags: (values.warn_otherFlags ?? '').trim()
-					},
-					debugging: {
-						level: values.dbg_level || '-g',
-						format: values.dbg_format || 'default',
-						otherFlags: (values.dbg_otherFlags ?? '').trim()
-					},
-					assembler: {
-						defines: lines('asm_defines'),
-						includeDirectories: lines('asm_includes'),
-						otherFlags: (values.asm_otherFlags ?? '').trim()
-					},
-					cCompiler: {
-						gnuExtensions: bool('c_gnuExtensions'),
-						otherFlags: (values.c_otherFlags ?? '').trim()
-					},
-					linker: {
-						nostartfiles: bool('ld_nostartfiles'),
-						nodefaultlibs: bool('ld_nodefaultlibs'),
-						nostdlib: bool('ld_nostdlib'),
-						gcSections: bool('ld_gcSections'),
-						printGcSections: bool('ld_printGcSections'),
-						libraries: lines('ld_libraries'),
-						libraryPaths: lines('ld_libraryPaths'),
-						linkerFlags: lines('ld_linkerFlags'),
-						otherObjects: lines('ld_otherObjects'),
-						crossReference: bool('ld_crossReference'),
-						printMap: bool('ld_printMap'),
-						useNewlibNano: bool('ld_useNewlibNano'),
-						printfFloat: bool('ld_printfFloat'),
-						scanfFloat: bool('ld_scanfFloat'),
-						useNosys: bool('ld_useNosys'),
-						verbose: bool('ld_verbose'),
-						printMemoryUsage: bool('ld_printMemoryUsage'),
-						otherFlags: (values.ld_otherFlags ?? '').trim()
-					},
-					flashImage: {
-						format: values.fi_format || 'ihex'
-					},
-					listing: {
-						enabled: bool('lst_enabled'),
-						allHeaders: bool('lst_allHeaders'),
-						demangle: bool('lst_demangle'),
-						disassemble: bool('lst_disassemble'),
-						source: bool('lst_source'),
-						lineNumbers: bool('lst_lineNumbers'),
-						wide: bool('lst_wide')
-					}
-				};
-
-				project.tools = { ...project.tools };
-				for (const id of ['cmake', 'ninja', 'make', 'clangTidy', 'clangd'] as const) {
-					if (values[id]) { project.tools[id] = values[id]; } else { delete project.tools[id]; }
-				}
-				const edit = new vscode.WorkspaceEdit();
-				edit.replace(document.uri, new vscode.Range(document.positionAt(0), document.positionAt(document.getText().length)), JSON.stringify(project, null, '\t') + '\n');
-				if (!await vscode.workspace.applyEdit(edit) || !await document.save()) { throw new Error(vscode.l10n.t('Could not save the project configuration.')); }
-				await panel.webview.postMessage({ status: vscode.l10n.t('Configuration applied.') });
-				await updateStatus();
-				if (message.type === 'build' || message.type === 'analyze') { await execute(message.type, document.uri); }
+				const board = project?.target?.board ?? '-';
+				const arch = project ? `${project.target.arch} / ${project.target.abi}` : '-';
+				const tc = project?.toolchain?.root || (zh ? '未配置（请打开工程属性选择）' : 'Not configured (open Project Properties)');
+				const buildType = project?.build?.type ?? '-';
+				panel.webview.html = `<!DOCTYPE html>
+<html lang="${zh ? 'zh-CN' : 'en'}">
+<head>
+	<meta charset="UTF-8">
+	<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'">
+	<style>
+		body { margin: 0; padding: 28px; font-family: var(--vscode-font-family, "Microsoft YaHei", sans-serif); color: var(--vscode-foreground); background: var(--vscode-editor-background); }
+		.card { max-width: 640px; border: 1px solid var(--vscode-panel-border, rgba(128,128,128,.25)); border-radius: 10px; padding: 22px 24px; background: var(--vscode-sideBar-background); }
+		h2 { margin: 0 0 6px; font-size: 16px; }
+		p { margin: 0 0 16px; font-size: 12.5px; color: var(--vscode-descriptionForeground); }
+		.grid { display: grid; grid-template-columns: 120px 1fr; gap: 8px 12px; font-size: 13px; margin-bottom: 18px; }
+		.k { color: var(--vscode-descriptionForeground); }
+		.v { font-family: var(--vscode-editor-font-family, Consolas, monospace); word-break: break-all; }
+		.actions { display: flex; flex-wrap: wrap; gap: 10px; }
+		button { padding: 7px 14px; border-radius: 5px; border: 1px solid var(--vscode-panel-border, rgba(128,128,128,.3)); background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); cursor: pointer; font-size: 12.5px; }
+		button.primary { background: var(--vscode-button-background); color: var(--vscode-button-foreground); border-color: var(--vscode-button-background); font-weight: 600; }
+		.err { color: var(--vscode-errorForeground); margin-bottom: 12px; }
+	</style>
+</head>
+<body>
+	<div class="card">
+		<h2>${escapeHtml(project?.name || path.basename(document.uri.fsPath, '.rvprj'))}</h2>
+		<p>${escapeHtml(zh ? 'RV-Code 工程文件（默认不作为 JSON 打开）。请点击下方按钮或工具栏中的“工程属性”弹出独立配置窗口。' : 'RV-Code project file (not opened as raw JSON by default). Click below or use the toolbar Project Properties button to open the standalone window.')}</p>
+		${parseErr ? `<div class="err">${escapeHtml(parseErr)}</div>` : ''}
+		<div class="grid">
+			<span class="k">${escapeHtml(zh ? '目标 MCU / 板卡' : 'Target MCU / Board')}</span><span class="v">${escapeHtml(board)}</span>
+			<span class="k">${escapeHtml(zh ? '架构 / ABI' : 'ISA / ABI')}</span><span class="v">${escapeHtml(arch)}</span>
+			<span class="k">${escapeHtml(zh ? 'GCC 工具链' : 'GCC Toolchain')}</span><span class="v">${escapeHtml(tc)}</span>
+			<span class="k">${escapeHtml(zh ? '构建配置' : 'Build Config')}</span><span class="v">${escapeHtml(buildType)}</span>
+		</div>
+		<div class="actions">
+			<button type="button" class="primary" id="openProps">${escapeHtml(zh ? '打开工程属性（独立窗口）' : 'Open Project Properties (Standalone Window)')}</button>
+			<button type="button" id="buildBtn">${escapeHtml(zh ? '编译固件' : 'Build Firmware')}</button>
+			<button type="button" id="cleanBtn">${escapeHtml(zh ? '清理构建' : 'Clean Build')}</button>
+		</div>
+	</div>
+	<script nonce="${nonce}">
+		const vscode = acquireVsCodeApi();
+		document.getElementById('openProps').addEventListener('click', () => vscode.postMessage({ type: 'configure' }));
+		document.getElementById('buildBtn').addEventListener('click', () => vscode.postMessage({ type: 'build' }));
+		document.getElementById('cleanBtn').addEventListener('click', () => vscode.postMessage({ type: 'clean' }));
+	</script>
+</body>
+</html>`;
+			};
+			const messages = panel.webview.onDidReceiveMessage((msg: { type?: string }) => guard(async () => {
+				if (msg.type === 'configure') { await openProjectPropertiesWindow(document.uri); }
+				else if (msg.type === 'build') { await execute('build', document.uri); }
+				else if (msg.type === 'clean') { await execute('clean', document.uri); }
 			})());
-			panel.onDidDispose(() => { changes.dispose(); messages.dispose(); });
-			render();
+			const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(path.dirname(document.uri.fsPath), path.basename(document.uri.fsPath)));
+			const onChange = watcher.onDidChange(() => { void renderSummary(); });
+			panel.onDidDispose(() => { messages.dispose(); onChange.dispose(); watcher.dispose(); });
+			await renderSummary();
 		}
 	}, { webviewOptions: { retainContextWhenHidden: true } }));
 

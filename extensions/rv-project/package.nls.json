@@ -8,7 +8,7 @@
 	"select": "Switch Active Project",
 	"selectMcu": "Select Target MCU",
 	"selectToolchain": "Select RISC-V Toolchain",
-	"configure": "Edit Project Configuration",
+	"configure": "Project Properties",
 	"build": "Build Firmware",
 	"clean": "Clean Firmware",
 	"analyze": "Analyze Project",

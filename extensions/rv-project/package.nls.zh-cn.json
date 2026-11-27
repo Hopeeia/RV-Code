@@ -8,7 +8,7 @@
 	"select": "切换当前活动工程",
 	"selectMcu": "选择目标 MCU 型号",
 	"selectToolchain": "选择 RISC-V 编译工具链",
-	"configure": "编辑工程配置",
+	"configure": "工程属性",
 	"build": "编译固件",
 	"clean": "清理固件",
 	"analyze": "静态分析工程",

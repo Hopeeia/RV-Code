@@ -18,9 +18,37 @@ for (const navItem of document.querySelectorAll('.mrs-nav-item')) {
 		}
 	});
 }
-const previousCategory = vscode.getState()?.category;
+const previousCategory = window.__RV_INITIAL_CATEGORY__ || vscode.getState()?.category;
 if (previousCategory) {
 	Array.from(document.querySelectorAll('.mrs-nav-item')).find(item => item.dataset.category === previousCategory)?.click();
+}
+
+// Preset MCU / Toolchain dropdowns in General -> MCU & Toolchain
+const mcuPresetEl = document.getElementById('mcu_preset');
+if (mcuPresetEl) {
+	mcuPresetEl.addEventListener('change', () => {
+		const opt = mcuPresetEl.selectedOptions?.[0];
+		if (!opt || !opt.value) { return; }
+		const boardEl = document.getElementById('board');
+		const archEl = document.getElementById('arch');
+		const abiEl = document.getElementById('abi');
+		const cmEl = document.getElementById('tp_codeModel');
+		if (boardEl) { boardEl.value = opt.value; }
+		if (archEl && opt.dataset.arch) { archEl.value = opt.dataset.arch; }
+		if (abiEl && opt.dataset.abi) { abiEl.value = opt.dataset.abi; }
+		if (cmEl && opt.dataset.codeModel) { cmEl.value = opt.dataset.codeModel; }
+	});
+}
+const tcPresetEl = document.getElementById('toolchain_preset');
+if (tcPresetEl) {
+	tcPresetEl.addEventListener('change', () => {
+		const opt = tcPresetEl.selectedOptions?.[0];
+		if (!opt || !opt.value) { return; }
+		const rootEl = document.getElementById('root');
+		const prefixEl = document.getElementById('prefix');
+		if (rootEl) { rootEl.value = opt.value; }
+		if (prefixEl) { prefixEl.value = opt.dataset.prefix || ''; }
+	});
 }
 
 // 2. Sub-tabs inside C/C++ Build (Tool Settings / Build Artifact)

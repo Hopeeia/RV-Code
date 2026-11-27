@@ -36,7 +36,10 @@ exports.run = async () => {
 	await extension.activate();
 	const uri = vscode.Uri.file(sample);
 	await vscode.commands.executeCommand('rvProject.configure', uri);
-	assert.ok(vscode.window.tabGroups.all.some(group => group.tabs.some(tab => tab.input instanceof vscode.TabInputCustom && tab.input.viewType === 'rvcode.project')));
+	assert.ok(vscode.window.tabGroups.all.some(group => group.tabs.some(tab =>
+		(tab.input instanceof vscode.TabInputWebview && tab.input.viewType.includes('rvcode.projectProperties')) ||
+		(tab.input instanceof vscode.TabInputCustom && tab.input.viewType === 'rvcode.project')
+	)));
 
 	const document = await vscode.workspace.openTextDocument(uri);
 	const original = document.getText();

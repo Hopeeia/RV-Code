@@ -3,8 +3,8 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-export type McuVendor = 'WCH' | 'Standard';
-export type McuFamily = 'CH32X' | 'CH32V' | 'CH5' | 'RV32';
+export type McuVendor = 'WCH' | 'Standard' | 'QEMU';
+export type McuFamily = 'CH32X' | 'CH32V' | 'CH5' | 'RV32' | 'QEMU';
 
 export interface McuCatalogEntry {
 	id: string;
@@ -13,6 +13,7 @@ export interface McuCatalogEntry {
 	series: string;
 	wlinkChip?: string;
 	sdiSupported?: boolean;
+	isQemuVirt?: boolean;
 	core: string;
 	packageName: string;
 	arch: string;
@@ -223,17 +224,34 @@ export const STANDARD_RV32_MCUS: McuCatalogEntry[] = [
 		description: 'Raspberry Pi RP2350 Dual Hazard3 150MHz RISC-V Mode'
 	},
 	{
-		id: 'QEMU-VIRT-RV32',
-		vendor: 'Standard',
-		family: 'RV32',
-		series: 'QEMU_RV32',
+		id: 'QEMU-virt-rv32',
+		vendor: 'QEMU',
+		family: 'QEMU',
+		series: 'QEMU_VIRT',
+		isQemuVirt: true,
 		core: 'QEMU virt (RV32IMAC)',
-		packageName: 'Virtual Machine',
+		packageName: 'QEMU virt Machine (RAM @ 0x80000000)',
 		arch: 'rv32imac',
 		abi: 'ilp32',
-		flashKB: 1024,
-		ramKB: 1024,
-		description: 'QEMU RISC-V 32-bit virt board target for simulation and bare-metal testing'
+		flashKB: 0,
+		ramKB: 131072,
+		codeModel: 'medany',
+		description: 'QEMU RISC-V 32-bit virt board (RAM 0x80000000, UART0 0x10000000) for external qemu-system-riscv32 simulation'
+	},
+	{
+		id: 'QEMU-virt-rv32gc',
+		vendor: 'QEMU',
+		family: 'QEMU',
+		series: 'QEMU_VIRT',
+		isQemuVirt: true,
+		core: 'QEMU virt (RV32IMAFDC / RV32GC)',
+		packageName: 'QEMU virt Machine (RAM @ 0x80000000)',
+		arch: 'rv32imafdc',
+		abi: 'ilp32d',
+		flashKB: 0,
+		ramKB: 131072,
+		codeModel: 'medany',
+		description: 'QEMU RISC-V 32-bit virt board with double-precision FPU (RV32GC) for external qemu-system-riscv32 simulation'
 	}
 ];
 
@@ -2319,9 +2337,146 @@ export const MCU_CATALOG: McuCatalogEntry[] = [...WCH_MCU_CATALOG, ...STANDARD_R
 export function findMcuEntry(boardOrSeries: string): McuCatalogEntry | undefined {
 	const key = boardOrSeries.trim().toUpperCase();
 	if (!key) { return undefined; }
+	if (key === 'VIRT' || key === 'QEMU-VIRT' || key === 'QEMU_VIRT' || key === 'QEMU-VIRT-RV32') {
+		return MCU_CATALOG.find(m => m.id === 'QEMU-virt-rv32');
+	}
 	return MCU_CATALOG.find(m => m.id.toUpperCase() === key)
 		?? MCU_CATALOG.find(m => m.series.toUpperCase() === key || m.wlinkChip?.toUpperCase() === key)
 		?? MCU_CATALOG.find(m => m.id.toUpperCase().startsWith(key));
+}
+
+export function generateQemuVirtMainC(projectName: string, mcuId: string): string {
+	return `/*
+ * Project: ${projectName}
+ * Target:  ${mcuId} (QEMU RISC-V virt board)
+ *
+ * Run with an externally installed QEMU (QEMU is not bundled in RV-Code):
+ *   qemu-system-riscv32 -machine virt -bios none -nographic -kernel Build/Debug/Firmware.elf
+ *
+ * Debug with GDB server (-s listens on tcp::1234, -S halts at reset):
+ *   qemu-system-riscv32 -machine virt -bios none -nographic -s -S -kernel Build/Debug/Firmware.elf
+ */
+#include <stdint.h>
+
+#define QEMU_UART0_BASE 0x10000000UL
+#define QEMU_UART0_THR  (*(volatile uint8_t *)(QEMU_UART0_BASE + 0x00UL))
+#define QEMU_UART0_LSR  (*(volatile uint8_t *)(QEMU_UART0_BASE + 0x05UL))
+#define QEMU_UART0_THRE (1U << 5)
+
+static void uart_putc(char ch) {
+	while ((QEMU_UART0_LSR & QEMU_UART0_THRE) == 0U) {
+	}
+	QEMU_UART0_THR = (uint8_t)ch;
+}
+
+static void uart_puts(const char *str) {
+	while (*str) {
+		if (*str == '\\n') {
+			uart_putc('\\r');
+		}
+		uart_putc(*str++);
+	}
+}
+
+int main(void) {
+	uart_puts("Hello from ${projectName} on QEMU virt (${mcuId})!\\n");
+	return 0;
+}
+`;
+}
+
+export function generateQemuVirtStartupS(): string {
+	return `	.section .init, "ax", @progbits
+	.global _start
+	.type _start, @function
+_start:
+	.option push
+	.option norelax
+	la gp, __global_pointer$
+	.option pop
+	la sp, _eusrstack
+
+	/* Clear .bss section */
+	la a0, _sbss
+	la a1, _ebss
+	bgeu a0, a1, 2f
+1:
+	sw zero, 0(a0)
+	addi a0, a0, 4
+	bltu a0, a1, 1b
+2:
+	call main
+
+	/* Request clean exit via QEMU virt SiFive Test finisher (0x00100000) */
+	li t0, 0x00100000
+	li t1, 0x5555
+	sw t1, 0(t0)
+3:
+	wfi
+	j 3b
+	.size _start, . - _start
+`;
+}
+
+export function generateQemuVirtLinkerScript(ramKB: number): string {
+	const safeRamMB = Math.max(1, Math.floor((ramKB || 131072) / 1024));
+	return `ENTRY(_start)
+
+__stack_size = 64K;
+PROVIDE(_stack_size = __stack_size);
+
+MEMORY
+{
+	RAM (rwx) : ORIGIN = 0x80000000, LENGTH = ${safeRamMB}M
+}
+
+SECTIONS
+{
+	.init :
+	{
+		KEEP(*(SORT_NONE(.init)))
+		. = ALIGN(4);
+	} >RAM
+
+	.text :
+	{
+		*(.text .text.*)
+		*(.rodata .rodata.*)
+		. = ALIGN(4);
+	} >RAM
+
+	.data :
+	{
+		. = ALIGN(4);
+		PROVIDE(_data_vma = .);
+		*(.data .data.*)
+		. = ALIGN(8);
+		PROVIDE(__global_pointer$ = . + 0x800);
+		*(.sdata .sdata.*)
+		. = ALIGN(4);
+		PROVIDE(_edata = .);
+	} >RAM
+
+	.bss (NOLOAD) :
+	{
+		. = ALIGN(4);
+		PROVIDE(_sbss = .);
+		*(.sbss .sbss.*)
+		*(.bss .bss.*)
+		*(COMMON)
+		. = ALIGN(4);
+		PROVIDE(_ebss = .);
+	} >RAM
+
+	.stack (NOLOAD) :
+	{
+		. = ALIGN(16);
+		PROVIDE(_susrstack = .);
+		. = . + __stack_size;
+		PROVIDE(_eusrstack = .);
+	} >RAM
+}
+`;
 }
 
 export function generateBlankMainC(projectName: string, mcuId: string): string {

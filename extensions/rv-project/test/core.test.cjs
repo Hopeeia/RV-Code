@@ -170,3 +170,41 @@ test('ignores commented-out MEMORY regions when parsing Flash/RAM capacity from 
 		fs.writeFileSync(ldPath, originalLd);
 	}
 });
+
+test('builds a generated QEMU virt RV32 project as a RAM image (ORIGIN 0x80000000)', () => {
+	const catalog = require('../out/mcuCatalog.js');
+	const qemuMcu = catalog.findMcuEntry('QEMU-virt-rv32');
+	assert.ok(qemuMcu && qemuMcu.isQemuVirt, 'QEMU-virt-rv32 should exist in catalog');
+	const qemuDir = fs.mkdtempSync(path.join(temporaryRoot, 'qemu-virt-'));
+	try {
+		fs.mkdirSync(path.join(qemuDir, 'User'), { recursive: true });
+		fs.mkdirSync(path.join(qemuDir, 'Startup'), { recursive: true });
+		fs.mkdirSync(path.join(qemuDir, 'Ld'), { recursive: true });
+		fs.writeFileSync(path.join(qemuDir, 'User/main.c'), catalog.generateQemuVirtMainC('QemuDemo', qemuMcu.id));
+		fs.writeFileSync(path.join(qemuDir, 'Startup/startup.S'), catalog.generateQemuVirtStartupS());
+		fs.writeFileSync(path.join(qemuDir, 'Ld/Link.ld'), catalog.generateQemuVirtLinkerScript(qemuMcu.ramKB));
+		const rvprj = {
+			schemaVersion: 1,
+			name: 'QemuDemo',
+			target: { board: qemuMcu.id, arch: qemuMcu.arch, abi: qemuMcu.abi },
+			toolchain: base.toolchain,
+			build: { directory: 'Build/Debug', type: 'Debug', generator: 'Ninja' },
+			files: { sourceDirectories: ['User', 'Startup'], includeDirectories: ['User'], exclude: [] },
+			linker: { script: 'Ld/Link.ld' },
+			language: { cStandard: 99, cppStandard: 17 },
+			defines: ['QEMU_VIRT'],
+			buildSettings: { targetProcessor: { codeModel: 'medany', smallDataLimit: 8 } },
+			tools: base.tools
+		};
+		const qemuRvprj = path.join(qemuDir, 'QemuDemo.rvprj');
+		fs.writeFileSync(qemuRvprj, JSON.stringify(rvprj, null, '\t'));
+		const result = spawnSync(core, ['build', qemuRvprj], { encoding: 'utf8', timeout: 120000, maxBuffer: 4 * 1024 * 1024 });
+		assert.equal(result.status, 0, result.stdout + result.stderr);
+		const sizeJson = JSON.parse(fs.readFileSync(path.join(qemuDir, 'Build/Debug/Firmware.size.json'), 'utf8'));
+		assert.equal(sizeJson.ramImage, true);
+		assert.equal(sizeJson.flashCapacityBytes, 0);
+		assert.equal(sizeJson.ramCapacityBytes, 128 * 1024 * 1024);
+	} finally {
+		fs.rmSync(qemuDir, { recursive: true, force: true });
+	}
+});

@@ -130,6 +130,12 @@ function buildWin32Setup(arch: string, target: string): task.CallbackTask {
 			}
 		}
 
+		const bundledToolchainArchive = path.join(repoPath, '.build', 'rv-tools', 'toolchain', 'xpack-riscv-none-elf-gcc-15.2.0-1.tar.xz');
+		if (fs.existsSync(bundledToolchainArchive)) {
+			definitions['BundledToolchainArchive'] = bundledToolchainArchive;
+			definitions['BundledToolchainArchiveName'] = path.basename(bundledToolchainArchive);
+		}
+
 		fs.writeFileSync(productJsonPath, JSON.stringify(productJson, undefined, '\t'));
 
 		packageInnoSetup(issPath, { definitions }, cb as (err?: Error | null) => void);
