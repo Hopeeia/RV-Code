@@ -489,17 +489,22 @@ struct Project {
 		return isAsm && name.rfind("startup", 0) == 0;
 	}
 
-	void generate() const {
-		std::set<std::string> sources, includes;
-		const std::string configuredStartup = data.at("files").value("startupFile", std::string{});
+	struct BuildInputs {
 		fs::path startupPath;
+		std::set<std::string> sources;
+		std::set<std::string> includes;
+	};
+
+	BuildInputs collectBuildInputs() const {
+		BuildInputs out;
+		const std::string configuredStartup = data.at("files").value("startupFile", std::string{});
 		if (!configuredStartup.empty()) {
-			startupPath = resolve(root, configuredStartup);
-			if (!fs::is_regular_file(startupPath)) {
-				throw std::runtime_error("Startup file not found: " + startupPath.u8string());
+			out.startupPath = resolve(root, configuredStartup);
+			if (!fs::is_regular_file(out.startupPath)) {
+				throw std::runtime_error("Startup file not found: " + out.startupPath.u8string());
 			}
 		}
-		const auto startupCanon = startupPath.empty() ? fs::path{} : fs::weakly_canonical(startupPath);
+		const auto startupCanon = out.startupPath.empty() ? fs::path{} : fs::weakly_canonical(out.startupPath);
 		const auto collectFromDir = [&](const fs::path& directory, bool skipSystemDirs) {
 			if (!fs::is_directory(directory)) { return; }
 			for (fs::recursive_directory_iterator entry(directory), end; entry != end; ++entry) {
@@ -515,9 +520,9 @@ struct Project {
 						const auto entryCanon = fs::weakly_canonical(entry->path());
 						if (entryCanon == startupCanon || isStartupAsmName(entry->path())) { continue; }
 					}
-					sources.insert(entry->path().generic_u8string());
+					out.sources.insert(entry->path().generic_u8string());
 				}
-				if (extension == ".h" || extension == ".hpp") { includes.insert(entry->path().parent_path().generic_u8string()); }
+				if (extension == ".h" || extension == ".hpp") { out.includes.insert(entry->path().parent_path().generic_u8string()); }
 			}
 		};
 		// Automatically discover all non-excluded folders and source/header files under the project root.
@@ -530,11 +535,48 @@ struct Project {
 			if (!fs::is_directory(directory)) { throw std::runtime_error("Source directory not found: " + directory.u8string()); }
 			collectFromDir(directory, false);
 		}
-		if (sources.empty() && startupPath.empty()) { throw std::runtime_error("No source files selected"); }
+		if (out.sources.empty() && out.startupPath.empty()) { throw std::runtime_error("No source files selected"); }
 		for (const auto& item : data.at("files").value("includeDirectories", std::vector<std::string>{})) {
 			const auto dir = resolve(root, item);
-			if (!excluded(dir)) { includes.insert(dir.generic_u8string()); }
+			if (!excluded(dir)) { out.includes.insert(dir.generic_u8string()); }
 		}
+		return out;
+	}
+
+	static std::string canonicalPathKey(const fs::path& p) {
+		std::string s = fs::weakly_canonical(p).generic_u8string();
+#ifdef _WIN32
+		for (auto& ch : s) { ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch))); }
+#endif
+		return s;
+	}
+
+	bool compileCommandsMatchesSources() const {
+		if (!fs::is_regular_file(build / "compile_commands.json")) { return false; }
+		try {
+			const auto inputs = collectBuildInputs();
+			std::set<std::string> expected;
+			if (!inputs.startupPath.empty()) { expected.insert(canonicalPathKey(inputs.startupPath)); }
+			for (const auto& s : inputs.sources) { expected.insert(canonicalPathKey(fs::u8path(s))); }
+			const auto db = Json::parse(readFile(build / "compile_commands.json"));
+			if (!db.is_array()) { return false; }
+			std::set<std::string> actual;
+			for (const auto& entry : db) {
+				if (entry.contains("file") && entry["file"].is_string()) {
+					actual.insert(canonicalPathKey(fs::u8path(entry["file"].get<std::string>())));
+				}
+			}
+			return expected == actual;
+		} catch (...) {
+			return false;
+		}
+	}
+
+	void generate() const {
+		const auto inputs = collectBuildInputs();
+		const auto& startupPath = inputs.startupPath;
+		const auto& sources = inputs.sources;
+		const auto& includes = inputs.includes;
 
 		const auto settings = data.value("buildSettings", Json::object());
 		const auto tp = settings.value("targetProcessor", Json::object());
@@ -788,7 +830,7 @@ struct Project {
 	}
 
 	Json languageConfiguration() const {
-		if (!fs::is_regular_file(build / "compile_commands.json") || !fs::is_regular_file(build / "rv-project.config.json") || Json::parse(readFile(build / "rv-project.config.json")) != data) {
+		if (!fs::is_regular_file(build / "compile_commands.json") || !fs::is_regular_file(build / "rv-project.config.json") || Json::parse(readFile(build / "rv-project.config.json")) != data || !compileCommandsMatchesSources()) {
 			if (configure() != 0) { throw std::runtime_error("Cannot configure C/C++ language service; see build.log"); }
 		}
 		const auto languageDirectory = build / "language";
@@ -827,8 +869,9 @@ struct Project {
 				entry["command"] = entry.at("command").get<std::string>() + extra.str();
 			}
 		}
-		writeFile(languageDirectory / "compile_commands.json", database.dump(2));
-		return Json{{"root", root.generic_u8string()}, {"compilationDatabase", languageDirectory.generic_u8string()}, {"queryDrivers", {compiler("gcc").generic_u8string(), compiler("g++").generic_u8string()}}, {"clangd", data.value("tools", Json::object()).value("clangd", "")}, {"signature", data.dump()}};
+		const std::string databaseText = database.dump(2);
+		writeFile(languageDirectory / "compile_commands.json", databaseText);
+		return Json{{"root", root.generic_u8string()}, {"compilationDatabase", languageDirectory.generic_u8string()}, {"queryDrivers", {compiler("gcc").generic_u8string(), compiler("g++").generic_u8string()}}, {"clangd", data.value("tools", Json::object()).value("clangd", "")}, {"signature", data.dump() + "\n" + databaseText}};
 	}
 
 	int analyze() const {

@@ -1388,8 +1388,44 @@ export function activate(context: vscode.ExtensionContext): RvProjectExtensionAp
 		folders: string[];
 	}
 	const projectMarkerCache = new Map<string, ExplorerBuildMarkers>();
+	const collectExcludedResourcePaths = (): string[] => {
+		const paths = new Set<string>();
+		const addPathVariants = (absPath: string) => {
+			let resolved = absPath;
+			try { resolved = fs.realpathSync.native(absPath); } catch { /* ignore */ }
+			for (const candidate of [resolved, absPath]) {
+				const uriPath = vscode.Uri.file(candidate).fsPath;
+				paths.add(uriPath);
+				if (process.platform === 'win32' && /^[a-zA-Z]:/.test(uriPath)) {
+					paths.add(uriPath[0].toUpperCase() + uriPath.slice(1));
+					paths.add(uriPath[0].toLowerCase() + uriPath.slice(1));
+				}
+			}
+		};
+		const walkExcluded = (absPath: string, depth: number) => {
+			if (depth > 8 || paths.size > 4000) { return; }
+			addPathVariants(absPath);
+			let stat: fs.Stats;
+			try { stat = fs.statSync(absPath); } catch { return; }
+			if (!stat.isDirectory()) { return; }
+			let entries: fs.Dirent[];
+			try { entries = fs.readdirSync(absPath, { withFileTypes: true }); } catch { return; }
+			for (const entry of entries) {
+				if (entry.name.startsWith('.') || systemIgnoredNames.has(entry.name)) { continue; }
+				walkExcluded(path.join(absPath, entry.name), depth + 1);
+			}
+		};
+		for (const marker of projectMarkerCache.values()) {
+			for (const rule of marker.exclude) {
+				if (!rule) { continue; }
+				walkExcluded(path.resolve(marker.root, rule), 0);
+			}
+		}
+		return [...paths];
+	};
 	const syncExplorerBuildMarkers = () => {
 		void vscode.commands.executeCommand('_rvcode.setExplorerBuildMarkers', [...projectMarkerCache.values()]).then(undefined, () => undefined);
+		void vscode.commands.executeCommand('setContext', 'rvcode.excludedPaths', collectExcludedResourcePaths()).then(undefined, () => undefined);
 	};
 
 	const updateProjectJson = async (projectUri: vscode.Uri, mutator: (config: ProjectConfiguration) => void): Promise<void> => {
@@ -2053,10 +2089,43 @@ export function activate(context: vscode.ExtensionContext): RvProjectExtensionAp
 	}));
 	context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(event => { if (event.affectsConfiguration('rvcode')) { void guard(refreshProjects)(); } }));
 	context.subscriptions.push(vscode.workspace.onDidChangeWorkspaceFolders(() => { void guard(refreshProjects)(); }));
+	const sourceRefreshTimers = new Map<string, NodeJS.Timeout>();
+	const scheduleSourceRefresh = (uri: vscode.Uri) => {
+		const project = containingProject(uri);
+		if (!project) { return; }
+		const rel = normalizeRel(path.dirname(project.fsPath), uri.fsPath);
+		if (!rel || rel.split('/').some(seg => seg.startsWith('.') || systemIgnoredNames.has(seg))) { return; }
+		const key = projectKey(project);
+		const prev = sourceRefreshTimers.get(key);
+		if (prev) { clearTimeout(prev); }
+		sourceRefreshTimers.set(key, setTimeout(() => {
+			sourceRefreshTimers.delete(key);
+			void updateStatus();
+			if (!running(project)) {
+				void languageService.refresh(project);
+			}
+		}, 400));
+	};
+	context.subscriptions.push(new vscode.Disposable(() => {
+		for (const timer of sourceRefreshTimers.values()) { clearTimeout(timer); }
+		sourceRefreshTimers.clear();
+	}));
 	for (const folder of vscode.workspace.workspaceFolders ?? []) {
 		const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(folder, '**/*.rvprj'));
 		context.subscriptions.push(watcher, watcher.onDidCreate(() => { void guard(refreshProjects)(); }), watcher.onDidDelete(() => { void guard(refreshProjects)(); }));
+		const sourceWatcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(folder, '**/*.{c,cpp,cc,cxx,h,hpp,hh,hxx,S,s}'));
+		context.subscriptions.push(
+			sourceWatcher,
+			sourceWatcher.onDidCreate(uri => scheduleSourceRefresh(uri)),
+			sourceWatcher.onDidDelete(uri => scheduleSourceRefresh(uri))
+		);
 	}
+	context.subscriptions.push(vscode.workspace.onDidRenameFiles(event => {
+		for (const file of event.files) {
+			scheduleSourceRefresh(file.oldUri);
+			scheduleSourceRefresh(file.newUri);
+		}
+	}));
 	void guard(refreshProjects)();
 
 	for (const action of ['build', 'clean', 'analyze'] as const) {

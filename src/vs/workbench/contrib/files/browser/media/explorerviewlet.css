@@ -120,27 +120,27 @@
 }
 
 /* RV-Code Build Inclusion / Startup / Linker markers (separated on left from Git/Diagnostic badges on right) */
-.explorer-folders-view .explorer-item > .rv-build-marker {
+.explorer-folders-view .monaco-tl-contents > .rv-build-marker {
 	order: -1;
 	display: none;
 	align-items: center;
 	justify-content: center;
 	flex-shrink: 0;
-	margin-right: 4px;
+	margin-right: 5px;
 	align-self: center;
 	user-select: none;
 }
 
-.explorer-folders-view .explorer-item > .rv-build-marker.rv-build-included {
+.explorer-folders-view .monaco-tl-contents > .rv-build-marker.rv-build-included {
 	display: inline-flex;
 	width: 7px;
 	height: 7px;
 	border-radius: 50%;
 	background-color: var(--vscode-testing-iconPassed, #3fb950);
-	opacity: 0.9;
+	opacity: 0.92;
 }
 
-.explorer-folders-view .explorer-item > .rv-build-marker.rv-build-excluded {
+.explorer-folders-view .monaco-tl-contents > .rv-build-marker.rv-build-excluded {
 	display: inline-flex;
 	width: 13px;
 	height: 13px;
@@ -148,12 +148,12 @@
 	font-size: 11px;
 	font-weight: 700;
 	line-height: 1;
-	color: var(--vscode-disabledForeground, #8c8c8c);
-	background-color: color-mix(in srgb, var(--vscode-disabledForeground, #8c8c8c) 18%, transparent);
+	color: var(--vscode-errorForeground, #f14c4c);
+	background-color: color-mix(in srgb, var(--vscode-errorForeground, #f14c4c) 18%, transparent);
 }
 
-.explorer-folders-view .explorer-item > .rv-build-marker.rv-build-startup,
-.explorer-folders-view .explorer-item > .rv-build-marker.rv-build-linker {
+.explorer-folders-view .monaco-tl-contents > .rv-build-marker.rv-build-startup,
+.explorer-folders-view .monaco-tl-contents > .rv-build-marker.rv-build-linker {
 	display: inline-flex;
 	height: 14px;
 	padding: 0 4px;
@@ -164,17 +164,19 @@
 	letter-spacing: 0.02em;
 }
 
-.explorer-folders-view .explorer-item > .rv-build-marker.rv-build-startup {
+.explorer-folders-view .monaco-tl-contents > .rv-build-marker.rv-build-startup {
 	color: var(--vscode-textLink-foreground, #3794ff);
 	background-color: color-mix(in srgb, var(--vscode-textLink-foreground, #3794ff) 18%, transparent);
 }
 
-.explorer-folders-view .explorer-item > .rv-build-marker.rv-build-linker {
+.explorer-folders-view .monaco-tl-contents > .rv-build-marker.rv-build-linker {
 	color: var(--vscode-editorWarning-foreground, #d29922);
 	background-color: color-mix(in srgb, var(--vscode-editorWarning-foreground, #d29922) 18%, transparent);
 }
 
-.explorer-folders-view .explorer-item.rv-build-excluded-row > .monaco-icon-label > .monaco-icon-label-container > .monaco-icon-name-container {
+.explorer-folders-view .monaco-tl-contents.rv-build-excluded-row > .monaco-icon-label .monaco-icon-name-container,
+.explorer-folders-view .monaco-tl-contents.rv-build-excluded-row > .monaco-icon-label .label-name,
+.explorer-folders-view .monaco-tl-contents.rv-build-excluded-row > .monaco-icon-label .monaco-highlighted-label {
 	opacity: 0.55;
-	text-decoration: line-through;
+	text-decoration: line-through !important;
 }

@@ -167,7 +167,7 @@ class RVBuildMarkerContribution extends Disposable implements IExplorerFileContr
 			return;
 		}
 
-		if (project.folders.includes(rel)) {
+		if (project.folders.includes(rel) || /\.(c|cpp|cc|cxx|s)$/i.test(rel)) {
 			this.element.classList.add('rv-build-included');
 			this.element.title = '参与编译 (Included in Build)';
 		}

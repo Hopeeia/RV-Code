@@ -79,8 +79,8 @@
 				{ "command": "rvProject.clean", "when": "resourceExtname == .rvprj", "group": "rvcode@6" },
 				{ "command": "rvProject.flash", "when": "resourceExtname == .rvprj", "group": "rvcode@7" },
 				{ "command": "rvProject.debug", "when": "resourceExtname == .rvprj", "group": "rvcode@8" },
-				{ "command": "rvProject.includeInBuild", "when": "explorerResourceIsFolder || resourceExtname == .c || resourceExtname == .cpp || resourceExtname == .cc || resourceExtname == .cxx || resourceExtname == .S || resourceExtname == .s", "group": "rvcode_build@1" },
-				{ "command": "rvProject.excludeFromBuild", "when": "explorerResourceIsFolder || resourceExtname == .c || resourceExtname == .cpp || resourceExtname == .cc || resourceExtname == .cxx || resourceExtname == .S || resourceExtname == .s", "group": "rvcode_build@2" },
+				{ "command": "rvProject.includeInBuild", "when": "(explorerResourceIsFolder || resourceExtname == .c || resourceExtname == .cpp || resourceExtname == .cc || resourceExtname == .cxx || resourceExtname == .S || resourceExtname == .s) && resourcePath in rvcode.excludedPaths", "group": "rvcode_build@1" },
+				{ "command": "rvProject.excludeFromBuild", "when": "(explorerResourceIsFolder || resourceExtname == .c || resourceExtname == .cpp || resourceExtname == .cc || resourceExtname == .cxx || resourceExtname == .S || resourceExtname == .s) && resourcePath not in rvcode.excludedPaths", "group": "rvcode_build@1" },
 				{ "command": "rvProject.setStartupFile", "when": "resourceExtname == .S || resourceExtname == .s", "group": "rvcode_build@3" },
 				{ "command": "rvProject.setLinkerScript", "when": "resourceExtname == .ld", "group": "rvcode_build@4" }
 			]
