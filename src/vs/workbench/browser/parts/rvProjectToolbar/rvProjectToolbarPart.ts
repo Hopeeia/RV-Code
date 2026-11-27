@@ -29,8 +29,6 @@ const toolbarActions = [
 	{ id: 'create', group: '1_project', when: ContextKeyExpr.has(stateKey) },
 	{ id: 'open', group: '1_project', when: ContextKeyExpr.has(stateKey) },
 	{ id: 'select', group: '2_settings', when: projectAvailable },
-	{ id: 'selectMcu', group: '2_settings', when: idle },
-	{ id: 'selectToolchain', group: '2_settings', when: idle },
 	{ id: 'configure', group: '2_settings', when: idle },
 	{ id: 'build', group: '3_build', when: idle },
 	{ id: 'clean', group: '3_build', when: idle },
@@ -38,7 +36,6 @@ const toolbarActions = [
 	{ id: 'memory', group: '3_build', when: idle },
 	{ id: 'flash', group: '4_hardware', when: idle },
 	{ id: 'debug', group: '4_hardware', when: idle },
-	{ id: 'debugConfig', group: '4_hardware', when: idle },
 	{ id: 'stop', group: '4_hardware', when: running }
 ];
 

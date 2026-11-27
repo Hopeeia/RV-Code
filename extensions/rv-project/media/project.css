@@ -653,6 +653,227 @@ textarea:focus {
 	gap: 8px;
 }
 
+/* Bundled Tools Status Summary */
+.mrs-bundled-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+	gap: 10px;
+	margin-bottom: 16px;
+}
+
+.mrs-bundled-item {
+	background: var(--mrs-panel);
+	border: 1px solid var(--mrs-border);
+	border-radius: 7px;
+	padding: 10px 12px;
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+
+.mrs-bundled-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
+
+.mrs-bundled-name {
+	font-weight: 600;
+	font-size: 12.5px;
+}
+
+.mrs-bundled-pill {
+	font-size: 10.5px;
+	padding: 1px 7px;
+	border-radius: 999px;
+	font-weight: 600;
+}
+
+.mrs-bundled-pill.ok {
+	background: color-mix(in srgb, var(--vscode-testing-iconPassed, #3fb950) 18%, transparent);
+	color: var(--vscode-testing-iconPassed, #3fb950);
+}
+
+.mrs-bundled-pill.miss {
+	background: color-mix(in srgb, var(--vscode-errorForeground, #f48771) 18%, transparent);
+	color: var(--vscode-errorForeground, #f48771);
+}
+
+.mrs-bundled-path {
+	font-size: 11px;
+	color: var(--mrs-muted);
+	font-family: var(--vscode-editor-font-family, Consolas, monospace);
+	word-break: break-all;
+}
+
+/* Embedded Multi-Profile Debug Manager inside Hardware -> Debug */
+.mrs-debug-toolbar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: 8px;
+	padding: 10px 16px;
+	background: var(--mrs-panel);
+	border-bottom: 1px solid var(--mrs-border);
+	flex-shrink: 0;
+}
+
+.mrs-debug-toolbar-title {
+	font-weight: 600;
+	font-size: 13px;
+}
+
+.mrs-debug-toolbar-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+
+.mrs-debug-split {
+	display: flex;
+	flex: 1;
+	min-height: 0;
+	overflow: hidden;
+}
+
+.mrs-debug-sidebar {
+	width: 240px;
+	flex-shrink: 0;
+	background: var(--mrs-panel);
+	border-right: 1px solid var(--mrs-border);
+	display: flex;
+	flex-direction: column;
+}
+
+.mrs-debug-list {
+	flex: 1;
+	overflow-y: auto;
+	padding: 8px 6px;
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+}
+
+.mrs-debug-item {
+	padding: 8px 10px;
+	border-radius: 6px;
+	cursor: pointer;
+	border-left: 3px solid transparent;
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+}
+
+.mrs-debug-item:hover {
+	background: var(--mrs-hover-bg);
+}
+
+.mrs-debug-item.selected {
+	background: var(--mrs-select-bg);
+	color: var(--mrs-select-fg);
+	border-left-color: var(--mrs-focus);
+}
+
+.mrs-debug-item-top {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 6px;
+}
+
+.mrs-debug-item-name {
+	font-weight: 600;
+	font-size: 12.5px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.mrs-debug-active-pill {
+	font-size: 10px;
+	padding: 1px 6px;
+	border-radius: 999px;
+	background: var(--vscode-testing-iconPassed, #3fb950);
+	color: #0b1410;
+	font-weight: 700;
+	flex-shrink: 0;
+}
+
+.mrs-debug-item-meta {
+	font-size: 11px;
+	opacity: 0.8;
+	font-family: var(--vscode-editor-font-family, Consolas, monospace);
+}
+
+.mrs-debug-sidebar-actions {
+	padding: 8px 10px;
+	border-top: 1px solid var(--mrs-border);
+	display: flex;
+	gap: 6px;
+}
+
+.mrs-debug-sidebar-actions .mrs-btn {
+	flex: 1;
+	justify-content: center;
+}
+
+.mrs-debug-editor {
+	flex: 1;
+	overflow-y: auto;
+	padding: 16px 20px;
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+}
+
+.mrs-debug-mode-section {
+	display: none;
+}
+
+.mrs-debug-mode-section.visible {
+	display: block;
+}
+
+.mrs-debug-presets {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin-bottom: 10px;
+}
+
+.mrs-debug-preset-label {
+	font-size: 12px;
+	color: var(--mrs-muted);
+}
+
+.mrs-debug-chip {
+	padding: 3px 9px;
+	border-radius: 999px;
+	border: 1px solid var(--mrs-border);
+	background: transparent;
+	color: var(--mrs-fg);
+	cursor: pointer;
+	font-size: 11.5px;
+}
+
+.mrs-debug-chip:hover {
+	background: var(--mrs-hover-bg);
+	border-color: var(--mrs-accent);
+}
+
+.mrs-debug-hint {
+	margin-top: 8px;
+	padding: 8px 10px;
+	border-radius: 5px;
+	background: color-mix(in srgb, var(--mrs-accent) 12%, transparent);
+	border: 1px solid color-mix(in srgb, var(--mrs-accent) 30%, transparent);
+	font-size: 11.5px;
+	line-height: 1.45;
+}
+
 @media (max-width: 720px) {
 	.mrs-grid-2 {
 		grid-template-columns: 1fr;
@@ -662,5 +883,8 @@ textarea:focus {
 	}
 	.mrs-tool-tree {
 		width: 205px;
+	}
+	.mrs-debug-sidebar {
+		width: 185px;
 	}
 }

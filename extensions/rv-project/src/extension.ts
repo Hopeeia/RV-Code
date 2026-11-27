@@ -11,16 +11,12 @@ import { randomBytes } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import { stripVTControlCharacters } from 'node:util';
 import { CppLanguageService } from './languageService';
-import { DownloadSettings, HardwareDebugSettings, HardwareService, ProbeSpeed, resolveDebugSettings } from './hardwareService';
-import { DebugConfigView } from './debugConfigView';
+import { DebugConfigurationProfile, DownloadSettings, HardwareDebugSettings, HardwareService, ProbeSpeed, resolveDebugSettings } from './hardwareService';
 import { SerialView } from './serialView';
 import { DisassemblyView } from './disassemblyView';
 import { findSdiHeader, toggleSdi } from './sdiPrint';
 import {
 	MCU_CATALOG,
-	WCH_MCU_CATALOG,
-	STANDARD_RV32_MCUS,
-	McuCatalogEntry,
 	findMcuEntry,
 	generateBlankMainC,
 	generateBlankStartupS,
@@ -149,16 +145,19 @@ interface FirmwareSizeReport {
 	ramImage?: boolean;
 }
 
-interface ToolchainCandidate {
+interface BundledToolStatus {
+	id: 'cmake' | 'ninja' | 'make' | 'clangTidy' | 'clangd';
 	label: string;
-	root: string;
-	prefix: string;
-	description: string;
+	path: string;
+	available: boolean;
 }
 
 interface EditorMessage {
-	type: 'save' | 'build' | 'analyze' | 'toolchain' | 'browseStartup' | 'browseLinker' | 'json' | 'resetDefaults' | 'openDebugConfig';
+	type: 'save' | 'toolchain' | 'browseStartup' | 'browseLinker' | 'browseDebugFile' | 'resetDefaults';
 	values: Record<string, string>;
+	field?: 'serverExecutable' | 'gdbPath' | 'program';
+	debugActiveProfileId?: string;
+	debugProfiles?: DebugConfigurationProfile[];
 }
 
 function createDefaultBuildSettings(): BuildSettings {
@@ -322,20 +321,35 @@ function discoverToolchains(extensionPath: string, ideRoot: string): DiscoveredT
 	return candidates;
 }
 
-function defaultBundledTools(ideRoot: string): ProjectConfiguration['tools'] {
-	const tools: NonNullable<ProjectConfiguration['tools']> = {
-		cmake: 'cmake',
-		ninja: 'ninja'
-	};
-	const cmake = path.join(ideRoot, '.build/rv-tools/CMake/cmake-4.4.5-windows-x86_64/bin/cmake.exe');
-	const ninja = path.join(ideRoot, '.build/rv-tools/ninja/ninja.exe');
-	const make = path.join(ideRoot, '.build/rv-tools/make/xpack-windows-build-tools-4.4.1-3/bin/make.exe');
-	const tidy = 'C:/Users/Ash/.vscode/extensions/ms-vscode.cpptools-1.35.6-win32-x64/LLVM/bin/clang-tidy.exe';
-	if (fs.existsSync(cmake)) { tools.cmake = cmake.replaceAll('\\', '/'); }
-	if (fs.existsSync(ninja)) { tools.ninja = ninja.replaceAll('\\', '/'); }
-	if (fs.existsSync(make)) { tools.make = make.replaceAll('\\', '/'); }
-	if (fs.existsSync(tidy)) { tools.clangTidy = tidy; }
-	return tools;
+function detectBundledToolsInfo(extensionPath: string): BundledToolStatus[] {
+	const ext = process.platform === 'win32' ? '.exe' : '';
+	const toolsDir = path.join(extensionPath, 'tools');
+	const resolveFirst = (candidates: string[]) => candidates.find(p => fs.existsSync(p)) ?? candidates[0];
+	const defs: { id: BundledToolStatus['id']; label: string; candidates: string[] }[] = [
+		{ id: 'cmake', label: 'CMake', candidates: [path.join(toolsDir, 'cmake', 'bin', `cmake${ext}`), path.join(toolsDir, 'cmake', `cmake${ext}`)] },
+		{ id: 'ninja', label: 'Ninja', candidates: [path.join(toolsDir, 'ninja', `ninja${ext}`), path.join(toolsDir, 'ninja', 'bin', `ninja${ext}`)] },
+		{ id: 'make', label: 'GNU Make', candidates: [path.join(toolsDir, 'make', 'bin', `make${ext}`), path.join(toolsDir, 'make', `make${ext}`)] },
+		{ id: 'clangTidy', label: 'clang-tidy', candidates: [path.join(toolsDir, 'clangd', 'bin', `clang-tidy${ext}`), path.join(toolsDir, 'clang-tidy', 'bin', `clang-tidy${ext}`)] },
+		{ id: 'clangd', label: 'clangd', candidates: [path.join(toolsDir, 'clangd', 'bin', `clangd${ext}`)] }
+	];
+	return defs.map(d => {
+		const resolved = resolveFirst(d.candidates);
+		return {
+			id: d.id,
+			label: d.label,
+			path: resolved.replaceAll('\\', '/'),
+			available: fs.existsSync(resolved)
+		};
+	});
+}
+
+function defaultBundledTools(_ideRoot: string): ProjectConfiguration['tools'] {
+	// Leave tool overrides empty so rv-project core and clangd automatically use RV-Code's bundled tools by default.
+	return {};
+}
+
+function serializeForScript(value: unknown): string {
+	return JSON.stringify(value).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026');
 }
 
 function detectWchLayout(folder: string): {
@@ -512,13 +526,13 @@ function renderListBox(id: string, title: string, lines: string[], placeholder: 
 
 const iconGear = '<svg class="mrs-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M9.1 4.4L8.6 2H7.4l-.5 2.4-.7.3-2-1.3-.9.8 1.3 2-.3.7-2.4.5v1.2l2.4.5.3.7-1.3 2 .8.9 2-1.3.7.3.5 2.4h1.2l.5-2.4.7-.3 2 1.3.9-.8-1.3-2 .3-.7 2.4-.5V7.4l-2.4-.5-.3-.7 1.3-2-.8-.9-2 1.3-.7-.3zM8 10.2A2.2 2.2 0 1 1 8 5.8a2.2 2.2 0 0 1 0 4.4z"/></svg>';
 const iconFolder = '<svg class="mrs-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M1.5 3A1.5 1.5 0 0 1 3 1.5h3.1c.4 0 .8.2 1.1.5l.8 1h5A1.5 1.5 0 0 1 14.5 4.5v7A1.5 1.5 0 0 1 13 13H3a1.5 1.5 0 0 1-1.5-1.5V3z"/></svg>';
-const iconPlay = '<svg class="mrs-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 2.8v10.4L13 8 4 2.8z"/></svg>';
 
 function buildMounRiverPropertiesHtml(
 	project: ProjectConfiguration,
 	webview: vscode.Webview,
 	extensionUri: vscode.Uri,
 	toolchains: DiscoveredToolchain[] = [],
+	bundledTools: BundledToolStatus[] = [],
 	initialCategory?: string
 ): string {
 	const nonce = randomBytes(16).toString('hex');
@@ -582,9 +596,6 @@ function buildMounRiverPropertiesHtml(
 				<span class="mrs-topbar-label">输出目录</span>
 				<input type="text" id="directory" class="mrs-topbar-input" value="${escapeHtml(project.build.directory)}" spellcheck="false">
 			</div>
-		</div>
-		<div class="mrs-topbar-right">
-			<button type="button" class="mrs-btn mrs-btn-primary" data-action="build">${iconPlay}<span>编译固件</span></button>
 		</div>
 	</div>
 
@@ -1058,33 +1069,118 @@ function buildMounRiverPropertiesHtml(
 			</div>
 
 			<div class="mrs-category-page" id="cat-debug">
-				<div class="mrs-page-pad">
-					<div class="mrs-section-head">
-						<h3>调试设置与多重调试配置</h3>
-						<p>支持管理多个调试方案（WCH-Link 硬件调试、自定义端口远程 GDB / QEMU / OpenOCD、外部 GDB Server），可在独立调试配置窗口中增删改与切换。</p>
+				<div class="mrs-debug-toolbar">
+					<span class="mrs-debug-toolbar-title">多重调试配置（WCH-Link / 自定义端口 GDB / 外部 GDB Server）</span>
+					<div class="mrs-debug-toolbar-actions">
+						<button type="button" class="mrs-btn mrs-btn-sm" id="dbg_addWchBtn">+ WCH-Link</button>
+						<button type="button" class="mrs-btn mrs-btn-sm" id="dbg_addPortBtn">+ 自定义端口</button>
+						<button type="button" class="mrs-btn mrs-btn-sm" id="dbg_addServerBtn">+ 外部 GDB 服务</button>
+						<button type="button" class="mrs-btn mrs-btn-sm mrs-btn-primary" id="dbg_setActiveBtn">设为活动配置</button>
 					</div>
-					<div class="mrs-card">
-						${(() => {
-							const isQemu = Boolean(findMcuEntry(project.target.board)?.isQemuVirt);
-							const resolved = resolveDebugSettings(project.debug, isQemu);
-							return `<div class="mrs-field-group">
-								<label class="mrs-field-label" for="debug_activeProfileId">当前活动调试配置 (${resolved.profiles.length} 个配置)</label>
-								<div class="mrs-inline-input">
-									${renderSelect('debug_activeProfileId', resolved.profiles.map(p => ({
-										value: p.id,
-										label: p.mode === 'wchlink' ? `[WCH-Link] ${p.name}` : `[${p.host || '127.0.0.1'}:${p.port || 1234}] ${p.name}`
-									})), resolved.activeProfileId)}
-									<button type="button" class="mrs-btn mrs-btn-primary" data-action="openDebugConfig">打开调试配置独立窗口…</button>
-								</div>
-							</div>`;
-						})()}
-						<div class="mrs-field-group">
-							<label class="mrs-field-label" for="debug_speed">WCH-Link 默认调试速度</label>
-							${renderSelect('debug_speed', speeds, probeSpeed(project.debug?.speed))}
+				</div>
+				<div class="mrs-debug-split">
+					<div class="mrs-debug-sidebar">
+						<div class="mrs-debug-list" id="dbg_profileList" role="listbox"></div>
+						<div class="mrs-debug-sidebar-actions">
+							<button type="button" class="mrs-btn mrs-btn-sm" id="dbg_dupBtn">复制</button>
+							<button type="button" class="mrs-btn mrs-btn-sm" id="dbg_delBtn">删除</button>
 						</div>
-						${renderCheck('debug_download', 'WCH-Link 启动调试前编译并下载固件', project.debug?.downloadBeforeDebug !== false)}
-						${renderCheck('debug_reset', 'WCH-Link 连接后复位并在复位入口暂停', project.debug?.resetOnAttach !== false)}
-						${renderCheck('debug_underReset', 'WCH-Link 保持 NRST 低电平时连接（需接复位线）', project.debug?.connectUnderReset === true)}
+					</div>
+					<div class="mrs-debug-editor">
+						<div class="mrs-card">
+							<div class="mrs-grid-2">
+								<div class="mrs-field-group">
+									<label class="mrs-field-label" for="dbg_profName">配置名称</label>
+									<input type="text" id="dbg_profName" spellcheck="false">
+								</div>
+								<div class="mrs-field-group">
+									<label class="mrs-field-label" for="dbg_profMode">调试方式</label>
+									<select id="dbg_profMode">
+										<option value="wchlink">WCH-Link 硬件调试 (wlink + ch32rv)</option>
+										<option value="remote-gdb">自定义端口远程 GDB (QEMU / OpenOCD / J-Link / IP:Port)</option>
+										<option value="custom-server">启动外部 GDB Server 并连接端口 (自定义命令)</option>
+									</select>
+								</div>
+							</div>
+						</div>
+
+						<div class="mrs-card mrs-debug-mode-section" id="dbg_sectionWchlink">
+							<div class="mrs-field-group">
+								<label class="mrs-field-label" for="dbg_wchSpeed">WCH-Link 调试速率</label>
+								${renderSelect('dbg_wchSpeed', speeds, 'high')}
+							</div>
+							${renderCheck('dbg_wchDownload', '启动调试前自动编译并下载固件到 Flash', true)}
+							${renderCheck('dbg_wchReset', '连接后复位并在复位入口暂停', true)}
+							${renderCheck('dbg_wchUnderReset', '保持 NRST 低电平时连接（需接复位线）', false)}
+						</div>
+
+						<div class="mrs-card mrs-debug-mode-section" id="dbg_sectionRemote">
+							<div class="mrs-debug-presets">
+								<span class="mrs-debug-preset-label">常用端口预设：</span>
+								<button type="button" class="mrs-debug-chip" data-port-preset="1234" data-host="127.0.0.1">QEMU :1234</button>
+								<button type="button" class="mrs-debug-chip" data-port-preset="3333" data-host="127.0.0.1">OpenOCD :3333</button>
+								<button type="button" class="mrs-debug-chip" data-port-preset="2331" data-host="127.0.0.1">J-Link :2331</button>
+								<button type="button" class="mrs-debug-chip" data-port-preset="4242" data-host="127.0.0.1">ST-Link / Custom :4242</button>
+							</div>
+							<div class="mrs-grid-2">
+								<div class="mrs-field-group">
+									<label class="mrs-field-label" for="dbg_remoteHost">目标主机地址 (Host / IP)</label>
+									<input type="text" id="dbg_remoteHost" placeholder="127.0.0.1" spellcheck="false">
+								</div>
+								<div class="mrs-field-group">
+									<label class="mrs-field-label" for="dbg_remotePort">自定义调试端口 (Port, 1~65535)</label>
+									<input type="number" id="dbg_remotePort" min="1" max="65535" value="1234">
+								</div>
+							</div>
+							${renderCheck('dbg_remoteBuild', '连接调试前自动编译工程生成最新 Firmware.elf', true)}
+							<div class="mrs-debug-hint">示例：使用外部 QEMU 调试时，请先在终端运行 qemu-system-riscv32 -machine virt -bios none -nographic -s -S -kernel Build/Debug/Firmware.elf，点击下方“应用并保存”后通过工具栏启动调试。</div>
+						</div>
+
+						<div class="mrs-card mrs-debug-mode-section" id="dbg_sectionCustomServer">
+							<div class="mrs-debug-presets">
+								<span class="mrs-debug-preset-label">外部 GDB Server 参数模板（不内置 QEMU/OpenOCD）：</span>
+								<button type="button" class="mrs-debug-chip" id="dbg_tplQemuBtn">QEMU virt (-s -S)</button>
+								<button type="button" class="mrs-debug-chip" id="dbg_tplOpenocdBtn">OpenOCD (:3333)</button>
+							</div>
+							<div class="mrs-field-group">
+								<label class="mrs-field-label" for="dbg_serverExe">GDB Server 可执行文件路径</label>
+								<div class="mrs-inline-input">
+									<input type="text" id="dbg_serverExe" placeholder="如 C:/Program Files/qemu/qemu-system-riscv32.exe" spellcheck="false">
+									<button type="button" class="mrs-btn" data-debug-browse="serverExecutable">浏览…</button>
+								</div>
+							</div>
+							<div class="mrs-field-group">
+								<label class="mrs-field-label" for="dbg_serverArgs">启动参数（每行一个参数，支持 \${program} / \${buildDir} / \${projectRoot} / \${host} / \${port}）</label>
+								<textarea id="dbg_serverArgs" rows="4" spellcheck="false"></textarea>
+							</div>
+							<div class="mrs-field-group">
+								<label class="mrs-field-label" for="dbg_serverReadyPattern">就绪日志匹配正则（可选，留空自动轮询 TCP 端口）</label>
+								<input type="text" id="dbg_serverReadyPattern" spellcheck="false">
+							</div>
+						</div>
+
+						<div class="mrs-card">
+							<div class="mrs-grid-2">
+								<div class="mrs-field-group">
+									<label class="mrs-field-label" for="dbg_advProgram">ELF 固件路径覆盖（留空使用 Build/.../Firmware.elf）</label>
+									<div class="mrs-inline-input">
+										<input type="text" id="dbg_advProgram" placeholder="Build/Debug/Firmware.elf" spellcheck="false">
+										<button type="button" class="mrs-btn" data-debug-browse="program">浏览…</button>
+									</div>
+								</div>
+								<div class="mrs-field-group">
+									<label class="mrs-field-label" for="dbg_advGdbPath">GDB 可执行文件覆盖（留空自动使用工程工具链 GDB）</label>
+									<div class="mrs-inline-input">
+										<input type="text" id="dbg_advGdbPath" spellcheck="false">
+										<button type="button" class="mrs-btn" data-debug-browse="gdbPath">浏览…</button>
+									</div>
+								</div>
+							</div>
+							<div class="mrs-field-group">
+								<label class="mrs-field-label" for="dbg_advInitCommands">GDB 附加初始化命令（每行一条 -ex 命令，可选）</label>
+								<textarea id="dbg_advInitCommands" rows="2" placeholder="set pagination off" spellcheck="false"></textarea>
+							</div>
+						</div>
 					</div>
 				</div>
 			</div>
@@ -1093,30 +1189,41 @@ function buildMounRiverPropertiesHtml(
 			<div class="mrs-category-page" id="cat-tools-paths">
 				<div class="mrs-page-pad">
 					<div class="mrs-section-head">
-						<h3>构建工具路径覆盖</h3>
-						<p>留空时将自动使用系统环境或 RV-Code 内置工具。</p>
+						<h3>内置构建与分析工具（默认免配置）</h3>
+						<p>RV-Code 已内置 CMake、Ninja、GNU Make、clang-tidy 与 clangd，不依赖宿主机环境变量。下方路径留空即默认使用内置工具，仅在需要自定义替换时填写。</p>
+					</div>
+					<div class="mrs-bundled-grid">
+						${bundledTools.map(tool => `
+							<div class="mrs-bundled-item">
+								<div class="mrs-bundled-head">
+									<span class="mrs-bundled-name">${escapeHtml(tool.label)}</span>
+									<span class="mrs-bundled-pill ${tool.available ? 'ok' : 'miss'}">${tool.available ? '已内置 · 默认' : '未检出'}</span>
+								</div>
+								<div class="mrs-bundled-path">${escapeHtml(tool.available ? tool.path : '将回退至宿主机 PATH')}</div>
+							</div>
+						`).join('')}
 					</div>
 					<div class="mrs-card">
 						<div class="mrs-grid-2">
 							<div class="mrs-field-group">
-								<label class="mrs-field-label" for="cmake">CMake Executable</label>
-								<input type="text" id="cmake" value="${escapeHtml(project.tools?.cmake ?? '')}" spellcheck="false">
+								<label class="mrs-field-label" for="cmake">CMake 路径覆盖（留空默认内置）</label>
+								<input type="text" id="cmake" value="${escapeHtml(project.tools?.cmake ?? '')}" placeholder="${escapeHtml(bundledTools.find(t => t.id === 'cmake')?.available ? '默认使用内置 CMake' : 'cmake')}" spellcheck="false">
 							</div>
 							<div class="mrs-field-group">
-								<label class="mrs-field-label" for="ninja">Ninja Executable</label>
-								<input type="text" id="ninja" value="${escapeHtml(project.tools?.ninja ?? '')}" spellcheck="false">
+								<label class="mrs-field-label" for="ninja">Ninja 路径覆盖（留空默认内置）</label>
+								<input type="text" id="ninja" value="${escapeHtml(project.tools?.ninja ?? '')}" placeholder="${escapeHtml(bundledTools.find(t => t.id === 'ninja')?.available ? '默认使用内置 Ninja' : 'ninja')}" spellcheck="false">
 							</div>
 							<div class="mrs-field-group">
-								<label class="mrs-field-label" for="make">GNU Make Executable</label>
-								<input type="text" id="make" value="${escapeHtml(project.tools?.make ?? '')}" spellcheck="false">
+								<label class="mrs-field-label" for="make">GNU Make 路径覆盖（留空默认内置）</label>
+								<input type="text" id="make" value="${escapeHtml(project.tools?.make ?? '')}" placeholder="${escapeHtml(bundledTools.find(t => t.id === 'make')?.available ? '默认使用内置 GNU Make' : 'make')}" spellcheck="false">
 							</div>
 							<div class="mrs-field-group">
-								<label class="mrs-field-label" for="clangTidy">clang-tidy Executable</label>
-								<input type="text" id="clangTidy" value="${escapeHtml(project.tools?.clangTidy ?? '')}" spellcheck="false">
+								<label class="mrs-field-label" for="clangTidy">clang-tidy 路径覆盖（留空默认内置）</label>
+								<input type="text" id="clangTidy" value="${escapeHtml(project.tools?.clangTidy ?? '')}" placeholder="${escapeHtml(bundledTools.find(t => t.id === 'clangTidy')?.available ? '默认使用内置 clang-tidy' : 'clang-tidy')}" spellcheck="false">
 							</div>
 							<div class="mrs-field-group">
-								<label class="mrs-field-label" for="clangd">clangd Executable</label>
-								<input type="text" id="clangd" value="${escapeHtml(project.tools?.clangd ?? '')}" spellcheck="false">
+								<label class="mrs-field-label" for="clangd">clangd 路径覆盖（留空默认内置）</label>
+								<input type="text" id="clangd" value="${escapeHtml(project.tools?.clangd ?? '')}" placeholder="${escapeHtml(bundledTools.find(t => t.id === 'clangd')?.available ? '默认使用内置 clangd' : 'clangd')}" spellcheck="false">
 							</div>
 						</div>
 					</div>
@@ -1132,12 +1239,15 @@ function buildMounRiverPropertiesHtml(
 			<span id="status" role="status" aria-live="polite"></span>
 		</div>
 		<div class="mrs-footer-right">
-			<button type="button" class="mrs-btn" data-action="analyze">静态分析</button>
 			<button type="button" class="mrs-btn mrs-btn-primary" data-action="save">应用并保存</button>
 		</div>
 	</div>
 
-	${initialCategory ? `<script nonce="${nonce}">window.__RV_INITIAL_CATEGORY__ = ${JSON.stringify(initialCategory)};</script>` : ''}
+	${(() => {
+		const isQemu = Boolean(findMcuEntry(project.target.board)?.isQemuVirt);
+		const resolvedDbg = resolveDebugSettings(project.debug, isQemu);
+		return `<script nonce="${nonce}">window.__RV_DEBUG_CONFIG_DATA__ = ${serializeForScript({ activeProfileId: resolvedDbg.activeProfileId, profiles: resolvedDbg.profiles })};${initialCategory ? `window.__RV_INITIAL_CATEGORY__ = ${JSON.stringify(initialCategory)};` : ''}</script>`;
+	})()}
 	<script nonce="${nonce}" src="${resource('project.js')}"></script>
 </body>
 </html>`;
@@ -1180,23 +1290,10 @@ export function activate(context: vscode.ExtensionContext): void {
 	context.subscriptions.push(projectItem);
 	projectItem.name = vscode.l10n.t('RV-Code Active Project');
 
-	const mcuItem = vscode.window.createStatusBarItem('rvcode.mcu', vscode.StatusBarAlignment.Left, 122);
-	context.subscriptions.push(mcuItem);
-	mcuItem.name = vscode.l10n.t('RV-Code Target MCU');
-
-	const toolchainItem = vscode.window.createStatusBarItem('rvcode.toolchain', vscode.StatusBarAlignment.Left, 121);
-	context.subscriptions.push(toolchainItem);
-	toolchainItem.name = vscode.l10n.t('RV-Code Toolchain');
-
 	const propertiesItem = vscode.window.createStatusBarItem('rvcode.properties', vscode.StatusBarAlignment.Left, 120);
 	context.subscriptions.push(propertiesItem);
 	propertiesItem.name = isZhLanguage() ? 'RV-Code 工程属性' : 'RV-Code Project Properties';
 	propertiesItem.command = 'rvProject.configure';
-
-	const debugConfigItem = vscode.window.createStatusBarItem('rvcode.debugConfig', vscode.StatusBarAlignment.Left, 119);
-	context.subscriptions.push(debugConfigItem);
-	debugConfigItem.name = isZhLanguage() ? 'RV-Code 调试配置' : 'RV-Code Debug Configurations';
-	debugConfigItem.command = 'rvProject.debugConfig';
 
 	const memoryItem = vscode.window.createStatusBarItem('rvcode.memory', vscode.StatusBarAlignment.Left, 113);
 	context.subscriptions.push(memoryItem);
@@ -1287,14 +1384,14 @@ export function activate(context: vscode.ExtensionContext): void {
 			void vscode.commands.executeCommand('setContext', 'rvcode.projectToolbarState', state);
 		}
 		if (!project) {
-			projectItem.hide(); mcuItem.hide(); toolchainItem.hide(); propertiesItem.hide(); debugConfigItem.hide(); memoryItem.hide(); sdiItem.hide();
+			projectItem.hide(); propertiesItem.hide(); memoryItem.hide(); sdiItem.hide();
 			return;
 		}
 		projectItem.text = `$(circuit-board) ${path.basename(project.fsPath, '.rvprj')}`;
 		projectItem.tooltip = project.fsPath;
 		projectItem.show();
 		propertiesItem.text = isZhLanguage() ? '$(settings-gear) 工程属性' : '$(settings-gear) Project Properties';
-		propertiesItem.tooltip = isZhLanguage() ? '在独立窗口中打开工程属性配置' : 'Open Project Properties in a standalone window';
+		propertiesItem.tooltip = isZhLanguage() ? '在独立窗口中配置目标芯片、工具链、编译选项与调试配置' : 'Open unified Project Properties (MCU, toolchain, build & debug) in a standalone window';
 		propertiesItem.show();
 
 		let configuration: ProjectConfiguration | undefined;
@@ -1318,32 +1415,21 @@ export function activate(context: vscode.ExtensionContext): void {
 			});
 			syncExplorerBuildMarkers();
 			const optLevel = configuration.buildSettings?.optimization?.level ?? '-Os';
-			mcuItem.text = `$(chip) ${configuration.target.board} (${configuration.target.arch} ${optLevel})`;
-			mcuItem.tooltip = vscode.l10n.t('Target MCU: {0} (-march={1} -mabi={2} {3})', configuration.target.board, configuration.target.arch, configuration.target.abi, optLevel);
-			mcuItem.show();
-
 			const tcRoot = (configuration.toolchain.root || '').trim();
 			const tcName = !tcRoot
-				? (isZhLanguage() ? '未配置工具链' : 'No Toolchain')
+				? (isZhLanguage() ? '未配置' : 'Not configured')
 				: (configuration.toolchain.prefix
 					? configuration.toolchain.prefix.replace(/-$/, '')
 					: path.basename(tcRoot.replace(/[\\/]+$/, '')));
-			toolchainItem.text = `$(tools) ${tcName}`;
-			toolchainItem.tooltip = tcRoot || (isZhLanguage() ? '点击选择 RISC-V GCC 工具链' : 'Click to select RISC-V GCC toolchain');
-			toolchainItem.command = 'rvProject.selectToolchain';
-			toolchainItem.show();
 
 			const root = path.dirname(project.fsPath);
 			const board = configuration.target.board.toUpperCase();
 			const boardMcu = findMcuEntry(board);
 			const resolvedDebug = resolveDebugSettings(configuration.debug, Boolean(boardMcu?.isQemuVirt));
 			const activeDbg = resolvedDebug.active;
-			const dbgTag = activeDbg.mode === 'wchlink' ? activeDbg.name : `${activeDbg.name}`;
-			debugConfigItem.text = `$(debug-configure) ${dbgTag}`;
-			debugConfigItem.tooltip = isZhLanguage()
-				? `当前调试配置：${activeDbg.name}（点击打开独立调试配置窗口管理多重配置）`
-				: `Active debug profile: ${activeDbg.name} (click to manage multiple debug configurations)`;
-			debugConfigItem.show();
+			propertiesItem.tooltip = isZhLanguage()
+				? `点击打开统一工程属性窗口\nMCU：${configuration.target.board} (${configuration.target.arch} / ${configuration.target.abi}, ${optLevel})\n工具链：${tcName}\n调试配置：${activeDbg.name}`
+				: `Click to open Project Properties\nMCU: ${configuration.target.board} (${configuration.target.arch} / ${configuration.target.abi}, ${optLevel})\nToolchain: ${tcName}\nDebug: ${activeDbg.name}`;
 			const wchSupported = Boolean(boardMcu?.wlinkChip && boardMcu.sdiSupported !== false);
 			const sdiHeader = wchSupported ? await findSdiHeader(root, configuration.files, false).catch(() => undefined) : undefined;
 			if (update !== statusUpdate) { return; }
@@ -1371,8 +1457,6 @@ export function activate(context: vscode.ExtensionContext): void {
 				sdiItem.hide();
 			}
 		} else {
-			mcuItem.hide();
-			toolchainItem.hide();
 			sdiItem.hide();
 		}
 
@@ -1877,90 +1961,16 @@ export function activate(context: vscode.ExtensionContext): void {
 		}
 	})));
 
-	// Command: Select Target MCU
+	// Command: Select Target MCU -> opens unified Project Properties on MCU & Toolchain page
 	context.subscriptions.push(vscode.commands.registerCommand('rvProject.selectMcu', (uri?: vscode.Uri) => guard(async () => {
 		const project = await selectProject(uri);
-		if (!project) { return; }
-		const isZh = isZhLanguage();
-		const toItem = (m: McuCatalogEntry): vscode.QuickPickItem & { mcu: McuCatalogEntry } => ({
-			label: `$(chip) ${m.id}`,
-			description: m.isQemuVirt
-				? `${m.packageName} · ${Math.round(m.ramKB / 1024)}MB RAM (-march=${m.arch} -mabi=${m.abi})`
-				: `${m.packageName} · ${m.flashKB}KB Flash / ${m.ramKB}KB SRAM (-march=${m.arch} -mabi=${m.abi})`,
-			detail: `${m.core} — ${m.description}`,
-			mcu: m
-		});
-		const items: (vscode.QuickPickItem & { mcu?: McuCatalogEntry })[] = [
-			{ label: 'QEMU virt (RISC-V Simulation)', kind: vscode.QuickPickItemKind.Separator },
-			...STANDARD_RV32_MCUS.filter(m => m.isQemuVirt).map(toItem),
-			{ label: 'WCH — CH32X**', kind: vscode.QuickPickItemKind.Separator },
-			...WCH_MCU_CATALOG.filter(m => m.family === 'CH32X').map(toItem),
-			{ label: 'WCH — CH32V**', kind: vscode.QuickPickItemKind.Separator },
-			...WCH_MCU_CATALOG.filter(m => m.family === 'CH32V').map(toItem),
-			{ label: 'WCH — CH5**', kind: vscode.QuickPickItemKind.Separator },
-			...WCH_MCU_CATALOG.filter(m => m.family === 'CH5').map(toItem),
-			{ label: isZh ? '标准 RV32 MCU' : 'Standard RV32 MCU', kind: vscode.QuickPickItemKind.Separator },
-			...STANDARD_RV32_MCUS.filter(m => !m.isQemuVirt).map(toItem)
-		];
-		const picked = await vscode.window.showQuickPick(items, {
-			placeHolder: vscode.l10n.t('Select Target RISC-V MCU for {0}', path.basename(project.fsPath)),
-			matchOnDescription: true,
-			matchOnDetail: true
-		});
-		if (!picked?.mcu) { return; }
-		await updateProjectJson(project, config => {
-			config.target = {
-				board: picked.mcu!.id,
-				arch: picked.mcu!.arch,
-				abi: picked.mcu!.abi
-			};
-			if (picked.mcu!.codeModel && picked.mcu!.codeModel !== 'default') {
-				config.buildSettings = {
-					...config.buildSettings,
-					targetProcessor: {
-						...config.buildSettings?.targetProcessor,
-						codeModel: picked.mcu!.codeModel
-					}
-				};
-			}
-		});
+		if (project) { await openProjectPropertiesWindow(project, 'mcu'); }
 	})()));
 
-	// Command: Select Toolchain
+	// Command: Select Toolchain -> opens unified Project Properties on MCU & Toolchain page
 	context.subscriptions.push(vscode.commands.registerCommand('rvProject.selectToolchain', (uri?: vscode.Uri) => guard(async () => {
 		const project = await selectProject(uri);
-		if (!project) { return; }
-		const candidates = discoverToolchains(context.extensionPath, ideRoot);
-		const items: (vscode.QuickPickItem & { candidate?: ToolchainCandidate; browse?: boolean })[] = [
-			...candidates.map(c => ({
-				label: `$(tools) ${c.label}`,
-				description: c.root,
-				detail: c.description,
-				candidate: c
-			})),
-			{
-				label: `$(folder-opened) ${vscode.l10n.t('Browse for Toolchain Folder...')}`,
-				description: vscode.l10n.t('Select a custom RISC-V GCC root or bin directory'),
-				browse: true
-			}
-		];
-		const picked = await vscode.window.showQuickPick(items, {
-			placeHolder: vscode.l10n.t('Select RISC-V GCC Toolchain for {0}', path.basename(project.fsPath))
-		});
-		if (!picked) { return; }
-		if (picked.browse) {
-			const folder = (await vscode.window.showOpenDialog({ canSelectFiles: false, canSelectFolders: true, canSelectMany: false }))?.[0];
-			if (!folder) { return; }
-			await updateProjectJson(project, config => {
-				config.toolchain = { root: folder.fsPath.replaceAll('\\', '/'), prefix: '' };
-			});
-			return;
-		}
-		if (picked.candidate) {
-			await updateProjectJson(project, config => {
-				config.toolchain = { root: picked.candidate!.root, prefix: picked.candidate!.prefix };
-			});
-		}
+		if (project) { await openProjectPropertiesWindow(project, 'mcu'); }
 	})()));
 
 	context.subscriptions.push(vscode.commands.registerCommand('rvProject.select', guard(async () => {
@@ -2116,26 +2126,22 @@ export function activate(context: vscode.ExtensionContext): void {
 		await vscode.commands.executeCommand('workbench.action.reloadWindow');
 	})));
 
-	// Standalone Debug Configurations Window (multiple profiles: WCH-Link, custom remote GDB port, custom server)
-	const debugConfigView = new DebugConfigView(
-		context.extensionUri,
-		isZhLanguage,
-		async () => { await updateStatus(); },
-		async (projUri, profileId) => { await runHardware('debug', projUri, profileId); }
-	);
-	context.subscriptions.push(debugConfigView);
+	// Debug Configurations command -> opens unified Project Properties window directly on Debug category
 	context.subscriptions.push(vscode.commands.registerCommand('rvProject.debugConfig', (uri?: vscode.Uri) => guard(async () => {
 		const project = await selectProject(uri);
-		if (project) { await debugConfigView.open(project); }
+		if (project) { await openProjectPropertiesWindow(project, 'debug'); }
 	})()));
 
-	// Standalone Project Properties Window Manager
+	// Unified Standalone Project Properties Window Manager (MCU, Toolchain, Resources, Build, Tools, Download, Multi-Profile Debug)
 	const propertiesPanels = new Map<string, vscode.WebviewPanel>();
 	const openProjectPropertiesWindow = async (projectUri: vscode.Uri, initialCategory?: string): Promise<void> => {
 		const key = projectKey(projectUri);
 		const existing = propertiesPanels.get(key);
 		if (existing) {
 			existing.reveal(undefined, false);
+			if (initialCategory) {
+				void existing.webview.postMessage({ type: 'switchCategory', category: initialCategory });
+			}
 			return;
 		}
 		const media = vscode.Uri.joinPath(context.extensionUri, 'media');
@@ -2153,15 +2159,33 @@ export function activate(context: vscode.ExtensionContext): void {
 				const raw = await fs.promises.readFile(projectUri.fsPath, 'utf8');
 				const project: ProjectConfiguration = JSON.parse(raw);
 				const toolchains = discoverToolchains(context.extensionPath, ideRoot);
-				panel.webview.html = buildMounRiverPropertiesHtml(project, panel.webview, context.extensionUri, toolchains, cat);
+				const bundledTools = detectBundledToolsInfo(context.extensionPath);
+				panel.webview.html = buildMounRiverPropertiesHtml(project, panel.webview, context.extensionUri, toolchains, bundledTools, cat);
 			} catch (error) {
 				panel.webview.html = `<html><body><p>${escapeHtml(vscode.l10n.t('Invalid project configuration: {0}. Use Reopen Editor With… → Text Editor to repair the JSON.', error instanceof Error ? error.message : String(error)))}</p></body></html>`;
 			}
 		};
 
 		const messages = panel.webview.onDidReceiveMessage((message: EditorMessage) => guard(async () => {
-			if (message.type === 'openDebugConfig') {
-				await debugConfigView.open(projectUri);
+			if (message.type === 'browseDebugFile') {
+				const filters: Record<string, string[]> = message.field === 'program'
+					? { 'ELF Firmware': ['elf', 'axf', 'out'], 'All Files': ['*'] }
+					: (process.platform === 'win32' ? { 'Executables': ['exe', 'cmd', 'bat'], 'All Files': ['*'] } : { 'All Files': ['*'] });
+				const picked = (await vscode.window.showOpenDialog({
+					canSelectFiles: true,
+					canSelectFolders: false,
+					canSelectMany: false,
+					defaultUri: vscode.Uri.file(path.dirname(projectUri.fsPath)),
+					filters
+				}))?.[0];
+				if (picked && message.field) {
+					let value = picked.fsPath.replaceAll('\\', '/');
+					if (message.field === 'program') {
+						const rel = path.relative(path.dirname(projectUri.fsPath), picked.fsPath).replaceAll('\\', '/');
+						if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) { value = rel; }
+					}
+					void panel.webview.postMessage({ type: 'debugFilePicked', field: message.field, value });
+				}
 				return;
 			}
 			const raw = await fs.promises.readFile(projectUri.fsPath, 'utf8');
@@ -2205,26 +2229,50 @@ export function activate(context: vscode.ExtensionContext): void {
 			if ('download_speed' in values) {
 				project.download = { speed: probeSpeed(values.download_speed), erase: bool('download_erase'), runAfterFlash: bool('download_run') };
 			}
-			if ('debug_speed' in values) {
-				const prevProfiles = project.debug?.profiles;
-				const nextSpeed = probeSpeed(values.debug_speed);
-				const nextDownload = bool('debug_download');
-				const nextReset = bool('debug_reset');
-				const nextUnderReset = bool('debug_underReset');
-				const nextActiveId = values.debug_activeProfileId || project.debug?.activeProfileId;
-				const updatedProfiles = Array.isArray(prevProfiles)
-					? prevProfiles.map(p => p.mode === 'wchlink' && (p.id === nextActiveId || p.id === 'wchlink-default')
-						? { ...p, speed: nextSpeed, downloadBeforeDebug: nextDownload, resetOnAttach: nextReset, connectUnderReset: nextUnderReset }
-						: p)
-					: undefined;
+			if (Array.isArray(message.debugProfiles) && message.debugProfiles.length > 0) {
+				const sanitized = message.debugProfiles.map((p, idx) => {
+					const mode = p.mode === 'remote-gdb' || p.mode === 'custom-server' ? p.mode : 'wchlink';
+					const clean: DebugConfigurationProfile = {
+						id: (p.id || `profile-${idx + 1}`).trim(),
+						name: (p.name || `Debug ${idx + 1}`).trim(),
+						mode
+					};
+					if (p.program?.trim()) { clean.program = p.program.trim(); }
+					if (p.gdbPath?.trim()) { clean.gdbPath = p.gdbPath.trim().replaceAll('\\', '/'); }
+					if (mode === 'wchlink') {
+						clean.speed = p.speed === 'low' || p.speed === 'medium' ? p.speed : 'high';
+						clean.downloadBeforeDebug = p.downloadBeforeDebug !== false;
+						clean.resetOnAttach = p.resetOnAttach !== false;
+						clean.connectUnderReset = p.connectUnderReset === true;
+					} else {
+						clean.buildBeforeDebug = p.buildBeforeDebug !== false;
+						clean.host = (p.host || '127.0.0.1').trim();
+						const parsedPort = Number(p.port);
+						clean.port = Number.isInteger(parsedPort) && parsedPort >= 1 && parsedPort <= 65535 ? parsedPort : 1234;
+						if (mode === 'custom-server') {
+							clean.serverExecutable = (p.serverExecutable || '').trim().replaceAll('\\', '/');
+							clean.serverArgs = Array.isArray(p.serverArgs) ? p.serverArgs.map(s => String(s).trim()).filter(Boolean) : [];
+							if (p.serverReadyPattern?.trim()) { clean.serverReadyPattern = p.serverReadyPattern.trim(); }
+						}
+					}
+					const initCmds = Array.isArray(p.initCommands) ? p.initCommands.map(s => String(s).trim()).filter(Boolean) : [];
+					if (initCmds.length > 0) { clean.initCommands = initCmds; }
+					return clean;
+				});
+				const nextActiveId = message.debugActiveProfileId && sanitized.some(p => p.id === message.debugActiveProfileId)
+					? message.debugActiveProfileId
+					: sanitized[0].id;
+				const activeWch = sanitized.find(p => p.id === nextActiveId && p.mode === 'wchlink')
+					?? sanitized.find(p => p.mode === 'wchlink');
 				project.debug = {
-					...project.debug,
-					speed: nextSpeed,
-					downloadBeforeDebug: nextDownload,
-					resetOnAttach: nextReset,
-					connectUnderReset: nextUnderReset,
-					...(nextActiveId ? { activeProfileId: nextActiveId } : {}),
-					...(updatedProfiles ? { profiles: updatedProfiles } : {})
+					...(activeWch ? {
+						speed: activeWch.speed ?? 'high',
+						downloadBeforeDebug: activeWch.downloadBeforeDebug !== false,
+						resetOnAttach: activeWch.resetOnAttach !== false,
+						connectUnderReset: activeWch.connectUnderReset === true
+					} : {}),
+					activeProfileId: nextActiveId,
+					profiles: sanitized
 				};
 			}
 
@@ -2362,7 +2410,6 @@ export function activate(context: vscode.ExtensionContext): void {
 			if (!running(projectUri)) {
 				void languageService.refresh(projectUri);
 			}
-			if (message.type === 'build' || message.type === 'analyze') { await execute(message.type, projectUri); }
 		})());
 
 		panel.onDidDispose(() => {
@@ -2434,7 +2481,7 @@ export function activate(context: vscode.ExtensionContext): void {
 <body>
 	<div class="card">
 		<h2>${escapeHtml(project?.name || path.basename(document.uri.fsPath, '.rvprj'))}</h2>
-		<p>${escapeHtml(zh ? 'RV-Code 工程文件（默认不作为 JSON 打开）。请点击下方按钮或工具栏中的“工程属性”弹出独立配置窗口。' : 'RV-Code project file (not opened as raw JSON by default). Click below or use the toolbar Project Properties button to open the standalone window.')}</p>
+		<p>${escapeHtml(zh ? 'RV-Code 工程文件（默认不作为 JSON 打开）。请点击下方按钮或工具栏/状态栏中的“工程属性”弹出统一独立配置窗口。' : 'RV-Code project file (not opened as raw JSON by default). Click below or use Project Properties in the toolbar/status bar to open the unified standalone configuration window.')}</p>
 		${parseErr ? `<div class="err">${escapeHtml(parseErr)}</div>` : ''}
 		<div class="grid">
 			<span class="k">${escapeHtml(zh ? '目标 MCU / 板卡' : 'Target MCU / Board')}</span><span class="v">${escapeHtml(board)}</span>
@@ -2444,26 +2491,17 @@ export function activate(context: vscode.ExtensionContext): void {
 		</div>
 		<div class="actions">
 			<button type="button" class="primary" id="openProps">${escapeHtml(zh ? '打开工程属性（独立窗口）' : 'Open Project Properties (Standalone Window)')}</button>
-			<button type="button" id="openDebugCfg">${escapeHtml(zh ? '调试配置（独立窗口）' : 'Debug Configurations (Standalone Window)')}</button>
-			<button type="button" id="buildBtn">${escapeHtml(zh ? '编译固件' : 'Build Firmware')}</button>
-			<button type="button" id="cleanBtn">${escapeHtml(zh ? '清理构建' : 'Clean Build')}</button>
 		</div>
 	</div>
 	<script nonce="${nonce}">
 		const vscode = acquireVsCodeApi();
 		document.getElementById('openProps').addEventListener('click', () => vscode.postMessage({ type: 'configure' }));
-		document.getElementById('openDebugCfg').addEventListener('click', () => vscode.postMessage({ type: 'debugConfig' }));
-		document.getElementById('buildBtn').addEventListener('click', () => vscode.postMessage({ type: 'build' }));
-		document.getElementById('cleanBtn').addEventListener('click', () => vscode.postMessage({ type: 'clean' }));
 	</script>
 </body>
 </html>`;
 			};
 			const messages = panel.webview.onDidReceiveMessage((msg: { type?: string }) => guard(async () => {
 				if (msg.type === 'configure') { await openProjectPropertiesWindow(document.uri); }
-				else if (msg.type === 'debugConfig') { await debugConfigView.open(document.uri); }
-				else if (msg.type === 'build') { await execute('build', document.uri); }
-				else if (msg.type === 'clean') { await execute('clean', document.uri); }
 			})());
 			const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(path.dirname(document.uri.fsPath), path.basename(document.uri.fsPath)));
 			const onChange = watcher.onDidChange(() => { void renderSummary(); });
