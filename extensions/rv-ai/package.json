@@ -1,0 +1,554 @@
+{
+	"name": "rv-ai",
+	"displayName": "%displayName%",
+	"description": "%description%",
+	"publisher": "rvcode",
+	"version": "0.1.0",
+	"license": "MIT",
+	"engines": {
+		"vscode": "^1.100.0"
+	},
+	"main": "./out/extension",
+	"activationEvents": [
+		"onStartupFinished"
+	],
+	"capabilities": {
+		"virtualWorkspaces": false,
+		"untrustedWorkspaces": {
+			"supported": false
+		}
+	},
+	"scripts": {
+		"compile": "node ../../node_modules/typescript/bin/tsc6 -p .",
+		"test": "node --test test/*.test.cjs"
+	},
+	"contributes": {
+		"languageModelChatProviders": [
+			{
+				"vendor": "rvcode-openai",
+				"displayName": "%provider.displayName%"
+			}
+		],
+		"chatParticipants": [
+			{
+				"id": "rvcode.ai",
+				"name": "rv",
+				"fullName": "RV-Code AI",
+				"description": "%participant.description%",
+				"isDefault": true,
+				"modes": [
+					"agent",
+					"ask",
+					"edit"
+				],
+				"commands": [
+					{
+						"name": "build",
+						"description": "%cmd.build%"
+					},
+					{
+						"name": "analyze",
+						"description": "%cmd.analyze%"
+					},
+					{
+						"name": "flash",
+						"description": "%cmd.flash%"
+					},
+					{
+						"name": "test",
+						"description": "%cmd.test%"
+					},
+					{
+						"name": "debug",
+						"description": "%cmd.debug%"
+					},
+					{
+						"name": "logs",
+						"description": "%cmd.logs%"
+					}
+				]
+			}
+		],
+		"languageModelToolSets": [
+			{
+				"name": "rvcode",
+				"description": "%toolset.description%",
+				"icon": "$(circuit-board)",
+				"tools": [
+					"rv_project_info",
+					"rv_read_file",
+					"rv_write_file",
+					"rv_search_workspace",
+					"rv_build",
+					"rv_analyze",
+					"rv_flash",
+					"rv_run_test",
+					"rv_debug_session",
+					"rv_debug_control",
+					"rv_debug_inspect",
+					"rv_read_logs"
+				]
+			}
+		],
+		"languageModelTools": [
+			{
+				"name": "rv_project_info",
+				"toolReferenceName": "rv_project_info",
+				"displayName": "%tool.projectInfo.name%",
+				"userDescription": "%tool.projectInfo.desc%",
+				"modelDescription": "Inspect the active RV-Code RISC-V .rvprj project configuration, including target MCU/board, ISA/ABI, toolchain, build settings, debug profiles, source/include/excluded paths, bundled build tools status, and project directory file list.",
+				"canBeReferencedInPrompt": true,
+				"icon": "$(circuit-board)",
+				"inputSchema": {
+					"type": "object",
+					"properties": {
+						"projectPath": {
+							"type": "string",
+							"description": "Optional path to a .rvprj file. Defaults to the active project."
+						},
+						"includeFiles": {
+							"type": "boolean",
+							"description": "Include a list of project source/header/linker files (default true)."
+						}
+					}
+				}
+			},
+			{
+				"name": "rv_read_file",
+				"toolReferenceName": "rv_read_file",
+				"displayName": "%tool.readFile.name%",
+				"userDescription": "%tool.readFile.desc%",
+				"modelDescription": "Read a text file inside the RISC-V project workspace with 1-based line numbers. Supports optional startLine and endLine.",
+				"canBeReferencedInPrompt": true,
+				"icon": "$(file-code)",
+				"inputSchema": {
+					"type": "object",
+					"properties": {
+						"path": {
+							"type": "string",
+							"description": "File path relative to the project/workspace root (or absolute path inside workspace)."
+						},
+						"startLine": {
+							"type": "integer",
+							"description": "1-based start line (inclusive, optional)."
+						},
+						"endLine": {
+							"type": "integer",
+							"description": "1-based end line (inclusive, optional, max 400 lines per read)."
+						}
+					},
+					"required": [
+						"path"
+					]
+				}
+			},
+			{
+				"name": "rv_write_file",
+				"toolReferenceName": "rv_write_file",
+				"displayName": "%tool.writeFile.name%",
+				"userDescription": "%tool.writeFile.desc%",
+				"modelDescription": "Create a new file, overwrite an existing file, or apply an exact target->replacement edit to a file inside the workspace. Always read the file first before editing.",
+				"canBeReferencedInPrompt": true,
+				"icon": "$(edit)",
+				"inputSchema": {
+					"type": "object",
+					"properties": {
+						"path": {
+							"type": "string",
+							"description": "Target file path relative to the project/workspace root."
+						},
+						"mode": {
+							"type": "string",
+							"enum": [
+								"replace",
+								"write"
+							],
+							"description": "'replace' replaces an exact target snippet with replacement; 'write' writes full content (creates parent directories if needed)."
+						},
+						"target": {
+							"type": "string",
+							"description": "Exact existing text to replace when mode is 'replace'."
+						},
+						"replacement": {
+							"type": "string",
+							"description": "Replacement text when mode is 'replace'."
+						},
+						"content": {
+							"type": "string",
+							"description": "Full file content when mode is 'write'."
+						}
+					},
+					"required": [
+						"path",
+						"mode"
+					]
+				}
+			},
+			{
+				"name": "rv_search_workspace",
+				"toolReferenceName": "rv_search_workspace",
+				"displayName": "%tool.searchWorkspace.name%",
+				"userDescription": "%tool.searchWorkspace.desc%",
+				"modelDescription": "Search for a text or regex pattern across project source/header/linker/assembly files, or list matching file paths (automatically excludes Build, .git, .rv-code, node_modules).",
+				"canBeReferencedInPrompt": true,
+				"icon": "$(search)",
+				"inputSchema": {
+					"type": "object",
+					"properties": {
+						"query": {
+							"type": "string",
+							"description": "Text or regex pattern to search in file contents. Leave empty to only list files."
+						},
+						"isRegex": {
+							"type": "boolean",
+							"description": "Treat query as regular expression (default false)."
+						},
+						"filePattern": {
+							"type": "string",
+							"description": "Optional filename substring or extension filter (e.g. '.c', '.h', 'main')."
+						},
+						"maxResults": {
+							"type": "integer",
+							"description": "Maximum number of matched lines or files to return (default 60)."
+						}
+					}
+				}
+			},
+			{
+				"name": "rv_build",
+				"toolReferenceName": "rv_build",
+				"displayName": "%tool.build.name%",
+				"userDescription": "%tool.build.desc%",
+				"modelDescription": "Build or clean the RV-Code RISC-V firmware using the bundled rv-project core (CMake + Ninja/Make + RISC-V GCC). Returns exit code, compiler warnings/errors, and Flash/RAM usage.",
+				"canBeReferencedInPrompt": true,
+				"icon": "$(tools)",
+				"inputSchema": {
+					"type": "object",
+					"properties": {
+						"action": {
+							"type": "string",
+							"enum": [
+								"build",
+								"clean"
+							],
+							"description": "Build action: 'build' (default) or 'clean'."
+						},
+						"projectPath": {
+							"type": "string",
+							"description": "Optional .rvprj file path. Defaults to the active project."
+						}
+					}
+				}
+			},
+			{
+				"name": "rv_analyze",
+				"toolReferenceName": "rv_analyze",
+				"displayName": "%tool.analyze.name%",
+				"userDescription": "%tool.analyze.desc%",
+				"modelDescription": "Run clang-tidy static analysis on the RV-Code RISC-V project using the bundled analyzer. Returns exit code, detected defects, and analysis log summary.",
+				"canBeReferencedInPrompt": true,
+				"icon": "$(checklist)",
+				"inputSchema": {
+					"type": "object",
+					"properties": {
+						"projectPath": {
+							"type": "string",
+							"description": "Optional .rvprj file path. Defaults to the active project."
+						}
+					}
+				}
+			},
+			{
+				"name": "rv_flash",
+				"toolReferenceName": "rv_flash",
+				"displayName": "%tool.flash.name%",
+				"userDescription": "%tool.flash.desc%",
+				"modelDescription": "Interact with WCH-Link hardware probe via bundled wlink: list connected probes ('list_probes'), build and flash firmware ('flash'), or reset target MCU ('reset').",
+				"canBeReferencedInPrompt": true,
+				"icon": "$(cloud-download)",
+				"inputSchema": {
+					"type": "object",
+					"properties": {
+						"action": {
+							"type": "string",
+							"enum": [
+								"flash",
+								"list_probes",
+								"reset"
+							],
+							"description": "Operation to perform (default 'flash')."
+						},
+						"buildFirst": {
+							"type": "boolean",
+							"description": "Build firmware before flashing (default true when action is 'flash')."
+						},
+						"erase": {
+							"type": "boolean",
+							"description": "Override full chip erase before flash."
+						},
+						"projectPath": {
+							"type": "string",
+							"description": "Optional .rvprj file path. Defaults to the active project."
+						}
+					}
+				}
+			},
+			{
+				"name": "rv_run_test",
+				"toolReferenceName": "rv_run_test",
+				"displayName": "%tool.runTest.name%",
+				"userDescription": "%tool.runTest.desc%",
+				"modelDescription": "Run automated firmware simulation test in external QEMU (qemu-system-riscv32 -machine virt -bios none -nographic -kernel Firmware.elf) capturing UART0 output and exit status, or execute a custom test command in the project directory.",
+				"canBeReferencedInPrompt": true,
+				"icon": "$(beaker)",
+				"inputSchema": {
+					"type": "object",
+					"properties": {
+						"mode": {
+							"type": "string",
+							"enum": [
+								"qemu",
+								"command"
+							],
+							"description": "'qemu' runs Firmware.elf in external qemu-system-riscv32 (default); 'command' runs a specified test command."
+						},
+						"buildFirst": {
+							"type": "boolean",
+							"description": "Build firmware before running QEMU test (default true)."
+						},
+						"qemuPath": {
+							"type": "string",
+							"description": "Optional path to qemu-system-riscv32 executable (defaults to rvcode.ai.qemuPath setting or 'qemu-system-riscv32' in PATH)."
+						},
+						"extraArgs": {
+							"type": "array",
+							"items": {
+								"type": "string"
+							},
+							"description": "Optional extra arguments passed to QEMU."
+						},
+						"command": {
+							"type": "string",
+							"description": "Command line to execute when mode is 'command'."
+						},
+						"timeoutSeconds": {
+							"type": "integer",
+							"description": "Execution timeout in seconds (default 15, max 120)."
+						},
+						"projectPath": {
+							"type": "string",
+							"description": "Optional .rvprj file path."
+						}
+					}
+				}
+			},
+			{
+				"name": "rv_debug_session",
+				"toolReferenceName": "rv_debug_session",
+				"displayName": "%tool.debugSession.name%",
+				"userDescription": "%tool.debugSession.desc%",
+				"modelDescription": "Start, stop, or check status of an RV-Code hardware/QEMU debug session, and add/remove/list source or instruction breakpoints.",
+				"canBeReferencedInPrompt": true,
+				"icon": "$(debug-alt)",
+				"inputSchema": {
+					"type": "object",
+					"properties": {
+						"action": {
+							"type": "string",
+							"enum": [
+								"status",
+								"start",
+								"stop",
+								"set_breakpoint",
+								"remove_breakpoint",
+								"clear_breakpoints",
+								"list_breakpoints"
+							],
+							"description": "Debug session or breakpoint action."
+						},
+						"profileId": {
+							"type": "string",
+							"description": "Optional debug profile ID from .rvprj when action is 'start'."
+						},
+						"file": {
+							"type": "string",
+							"description": "Source file path relative to workspace for source breakpoints."
+						},
+						"line": {
+							"type": "integer",
+							"description": "1-based line number for source breakpoints."
+						},
+						"condition": {
+							"type": "string",
+							"description": "Optional breakpoint condition expression."
+						},
+						"projectPath": {
+							"type": "string",
+							"description": "Optional .rvprj file path."
+						}
+					},
+					"required": [
+						"action"
+					]
+				}
+			},
+			{
+				"name": "rv_debug_control",
+				"toolReferenceName": "rv_debug_control",
+				"displayName": "%tool.debugControl.name%",
+				"userDescription": "%tool.debugControl.desc%",
+				"modelDescription": "Control an active RV-Code debug session: continue, pause, step_in, step_over, step_out, step_instruction, next_instruction, or evaluate a GDB/C expression in the current frame.",
+				"canBeReferencedInPrompt": true,
+				"icon": "$(debug-step-over)",
+				"inputSchema": {
+					"type": "object",
+					"properties": {
+						"action": {
+							"type": "string",
+							"enum": [
+								"continue",
+								"pause",
+								"step_in",
+								"step_over",
+								"step_out",
+								"step_instruction",
+								"next_instruction",
+								"evaluate"
+							],
+							"description": "Execution control action or expression evaluation."
+						},
+						"expression": {
+							"type": "string",
+							"description": "Expression to evaluate (e.g. 'SystemCoreClock', '*((uint32_t*)0x40010800)', '$pc') when action is 'evaluate'."
+						},
+						"waitMs": {
+							"type": "integer",
+							"description": "Milliseconds to wait for target to pause after step/continue before sampling stack (default 800)."
+						}
+					},
+					"required": [
+						"action"
+					]
+				}
+			},
+			{
+				"name": "rv_debug_inspect",
+				"toolReferenceName": "rv_debug_inspect",
+				"displayName": "%tool.debugInspect.name%",
+				"userDescription": "%tool.debugInspect.desc%",
+				"modelDescription": "Inspect the paused RV-Code debug target: stack trace, CPU/CSR registers, local/global variables, memory hex dump, or RISC-V disassembly around PC (using static ELF objdump or forward DAP fallback).",
+				"canBeReferencedInPrompt": true,
+				"icon": "$(bug)",
+				"inputSchema": {
+					"type": "object",
+					"properties": {
+						"what": {
+							"type": "string",
+							"enum": [
+								"summary",
+								"stack",
+								"registers",
+								"variables",
+								"memory",
+								"disassembly"
+							],
+							"description": "What to inspect (default 'summary' returns stack + registers + locals)."
+						},
+						"memoryAddress": {
+							"type": "string",
+							"description": "Hex address (e.g. '0x80000000' or '0x20000000') when what is 'memory'."
+						},
+						"memoryCount": {
+							"type": "integer",
+							"description": "Number of bytes to read when what is 'memory' (default 64, max 1024)."
+						},
+						"disasmCount": {
+							"type": "integer",
+							"description": "Number of instructions around PC when what is 'disassembly' (default 40)."
+						},
+						"frameIndex": {
+							"type": "integer",
+							"description": "0-based stack frame index (default 0)."
+						}
+					}
+				}
+			},
+			{
+				"name": "rv_read_logs",
+				"toolReferenceName": "rv_read_logs",
+				"displayName": "%tool.readLogs.name%",
+				"userDescription": "%tool.readLogs.desc%",
+				"modelDescription": "Read RV-Code logs and diagnostics: build.log, analysis.log, Firmware.size.json, Firmware.map summary, VS Code Problems/Diagnostics (GCC + clangd), live RV-Code OutputChannel log, and live Serial Monitor log.",
+				"canBeReferencedInPrompt": true,
+				"icon": "$(output)",
+				"inputSchema": {
+					"type": "object",
+					"properties": {
+						"source": {
+							"type": "string",
+							"enum": [
+								"all",
+								"diagnostics",
+								"build",
+								"analysis",
+								"size",
+								"map",
+								"output",
+								"serial"
+							],
+							"description": "Log source to read (default 'all' returns diagnostics + size + recent output/serial + build log tail)."
+						},
+						"tailLines": {
+							"type": "integer",
+							"description": "Number of trailing lines to read from log files (default 120)."
+						},
+						"projectPath": {
+							"type": "string",
+							"description": "Optional .rvprj file path."
+						}
+					}
+				}
+			}
+		],
+		"configuration": {
+			"title": "RV-Code AI",
+			"properties": {
+				"rvcode.ai.baseUrl": {
+					"type": "string",
+					"default": "https://api.openai.com/v1",
+					"description": "%cfg.baseUrl%"
+				},
+				"rvcode.ai.apiKey": {
+					"type": "string",
+					"default": "",
+					"description": "%cfg.apiKey%"
+				},
+				"rvcode.ai.model": {
+					"type": "string",
+					"default": "gpt-4o",
+					"description": "%cfg.model%"
+				},
+				"rvcode.ai.models": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					},
+					"default": [],
+					"description": "%cfg.models%"
+				},
+				"rvcode.ai.maxToolRounds": {
+					"type": "integer",
+					"default": 16,
+					"minimum": 1,
+					"maximum": 40,
+					"description": "%cfg.maxToolRounds%"
+				},
+				"rvcode.ai.qemuPath": {
+					"type": "string",
+					"default": "",
+					"description": "%cfg.qemuPath%"
+				}
+			}
+		}
+	}
+}

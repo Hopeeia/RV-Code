@@ -1253,8 +1253,18 @@ function buildMounRiverPropertiesHtml(
 </html>`;
 }
 
+export interface RvProjectExtensionApi {
+	getActiveProject(): vscode.Uri | undefined;
+	getProjects(): vscode.Uri[];
+	getCorePath(): string;
+	getExtensionPath(): string;
+	getOutputLog(maxLines?: number): string;
+	getSerialLog(maxChars?: number): string;
+	runHardware(mode: 'flash' | 'debug' | 'toggleSdi', uri?: vscode.Uri, profileId?: string): Promise<void>;
+}
+
 /** Connects the built-in project UI to the native C++ core. */
-export function activate(context: vscode.ExtensionContext): void {
+export function activate(context: vscode.ExtensionContext): RvProjectExtensionApi {
 	const serial = new SerialView(context.extensionUri);
 	context.subscriptions.push(serial, vscode.window.registerWebviewViewProvider('rvcode.serialMonitor', serial, { webviewOptions: { retainContextWhenHidden: true } }));
 	const ideRoot = path.resolve(context.extensionPath, '../..');
@@ -1269,7 +1279,26 @@ export function activate(context: vscode.ExtensionContext): void {
 	const languageService = new CppLanguageService(context, getCore);
 	context.subscriptions.push(languageService);
 	const buildDiagnostics = vscode.languages.createDiagnosticCollection('rvcode-build');
-	const output = vscode.window.createOutputChannel('RV-Code', 'ansi-output');
+	const rawOutput = vscode.window.createOutputChannel('RV-Code', 'ansi-output');
+	const outputBuffer: string[] = [];
+	const pushOutputLog = (text: string) => {
+		for (const line of stripVTControlCharacters(text).split(/\r?\n/)) {
+			outputBuffer.push(line);
+		}
+		if (outputBuffer.length > 600) {
+			outputBuffer.splice(0, outputBuffer.length - 600);
+		}
+	};
+	const output: vscode.OutputChannel = {
+		get name() { return rawOutput.name; },
+		append(value: string) { pushOutputLog(value); rawOutput.append(value); },
+		appendLine(value: string) { pushOutputLog(value); rawOutput.appendLine(value); },
+		replace(value: string) { outputBuffer.length = 0; pushOutputLog(value); rawOutput.replace(value); },
+		clear() { outputBuffer.length = 0; rawOutput.clear(); },
+		show: rawOutput.show.bind(rawOutput),
+		hide() { rawOutput.hide(); },
+		dispose() { rawOutput.dispose(); }
+	};
 	const disassembly = new DisassemblyView(context.extensionUri);
 	context.subscriptions.push(disassembly, vscode.commands.registerCommand('rvProject.openDisassembly', () => disassembly.open(false)));
 	const hardware = new HardwareService(context, output, disassembly);
@@ -2521,4 +2550,14 @@ export function activate(context: vscode.ExtensionContext): void {
 		}, 500);
 		context.subscriptions.push({ dispose: () => clearTimeout(timer) });
 	}
+
+	return {
+		getActiveProject: () => currentProject ?? projects[0],
+		getProjects: () => [...projects],
+		getCorePath: getCore,
+		getExtensionPath: () => context.extensionPath,
+		getOutputLog: (maxLines = 200) => outputBuffer.slice(-Math.max(1, maxLines)).join('\n'),
+		getSerialLog: (maxChars = 16000) => serial.getLogText(maxChars),
+		runHardware: (mode, uri, profileId) => runHardware(mode, uri, profileId)
+	};
 }

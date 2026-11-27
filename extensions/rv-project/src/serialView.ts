@@ -316,6 +316,12 @@ export class SerialView implements vscode.WebviewViewProvider, vscode.Disposable
 		});
 	}
 
+	getLogText(maxChars = 16000): string {
+		if (!this.textTsLog && !this.textLog) { return ''; }
+		const source = this.textTsLog || this.textLog;
+		return source.length > maxChars ? source.slice(-maxChars) : source;
+	}
+
 	private publishState(): void {
 		this.post({ type: 'state', path: this.port?.isOpen ? this.port.path : undefined, busy: this.busy });
 	}
