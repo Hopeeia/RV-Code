@@ -302,7 +302,8 @@ export function registerRvLanguageModelTools(context: vscode.ExtensionContext): 
 				return textResult(`wlink reset exit=${res.exitCode}\n${res.stdout}\n${res.stderr}`.trim());
 			}
 			const chunks: string[] = [];
-			if (options.input.buildFirst !== false) {
+			const shouldBuild = options.input.buildFirst ?? (ctx.config.download?.buildBeforeFlash !== false);
+			if (shouldBuild) {
 				await vscode.workspace.saveAll(false);
 				const buildRes = await runSubprocess(ctx.corePath, ['build-output', ctx.rvprjPath], { cwd: ctx.root, timeoutMs: 180_000 }, token);
 				chunks.push(`Build exit=${buildRes.exitCode}`);

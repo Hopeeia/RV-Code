@@ -28,7 +28,7 @@ export interface RvProjectJson {
 	linker: { script: string };
 	language?: { cStandard?: number; cppStandard?: number };
 	defines?: string[];
-	download?: { speed?: string; erase?: boolean; runAfterFlash?: boolean };
+	download?: { speed?: string; buildBeforeFlash?: boolean; erase?: boolean; runAfterFlash?: boolean };
 	debug?: {
 		speed?: string;
 		activeProfileId?: string;

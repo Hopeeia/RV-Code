@@ -112,6 +112,7 @@ export type ProbeSpeed = 'low' | 'medium' | 'high';
 
 export interface DownloadSettings {
 	speed?: ProbeSpeed;
+	buildBeforeFlash?: boolean;
 	erase?: boolean;
 	runAfterFlash?: boolean;
 }

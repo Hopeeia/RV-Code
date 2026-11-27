@@ -1062,6 +1062,7 @@ function buildMounRiverPropertiesHtml(
 							<label class="mrs-field-label" for="download_speed">WCH-Link 下载速度</label>
 							${renderSelect('download_speed', speeds, probeSpeed(project.download?.speed))}
 						</div>
+						${renderCheck('download_buildBeforeFlash', '下载前自动重新编译固件（默认开启）', project.download?.buildBeforeFlash !== false)}
 						${renderCheck('download_erase', '下载前擦除整个代码 Flash', project.download?.erase === true)}
 						${renderCheck('download_run', '单独下载完成后复位并运行', project.download?.runAfterFlash !== false)}
 					</div>
@@ -1724,14 +1725,24 @@ export function activate(context: vscode.ExtensionContext): RvProjectExtensionAp
 				return;
 			}
 			const wlink = await hardware.tool('wlink');
-			if (cancellation.token.isCancellationRequested || await execute('build', project, cancellation) !== 0) { return; }
-			if (!projectJson.equals(Buffer.from(await vscode.workspace.fs.readFile(project)))) {
+			const shouldBuildBeforeFlash = config.download?.buildBeforeFlash !== false;
+			if (cancellation.token.isCancellationRequested || (shouldBuildBeforeFlash && await execute('build', project, cancellation) !== 0)) { return; }
+			if (shouldBuildBeforeFlash && !projectJson.equals(Buffer.from(await vscode.workspace.fs.readFile(project)))) {
 				throw new Error(vscode.l10n.t('Project settings changed during the build. Run the hardware command again.'));
 			}
-			const size: FirmwareSizeReport = JSON.parse(Buffer.from(await vscode.workspace.fs.readFile(vscode.Uri.file(path.join(build, 'Firmware.size.json')))).toString('utf8'));
-			if (size.ramImage) { throw new Error(vscode.l10n.t('The firmware is linked to RAM and cannot be programmed into Flash.')); }
+			const hexPath = path.join(build, 'Firmware.hex');
+			if (!fs.existsSync(hexPath)) {
+				throw new Error(isZhLanguage()
+					? `未找到烧录文件：${hexPath}。请先编译固件或在工程属性中开启“下载前自动重新编译固件”。`
+					: `Firmware image not found: ${hexPath}. Build the firmware first or enable Build Before Flash in Project Properties.`);
+			}
+			const sizeJsonPath = path.join(build, 'Firmware.size.json');
+			if (fs.existsSync(sizeJsonPath)) {
+				const size: FirmwareSizeReport = JSON.parse(Buffer.from(await vscode.workspace.fs.readFile(vscode.Uri.file(sizeJsonPath))).toString('utf8'));
+				if (size.ramImage) { throw new Error(vscode.l10n.t('The firmware is linked to RAM and cannot be programmed into Flash.')); }
+			}
 			const enableSdi = config.download?.runAfterFlash !== false && (await findSdiHeader(root, config.files))?.enabled === true;
-			await hardware.flash(wlink, path.join(build, 'Firmware.hex'), chip, root, false, cancellation.token, config.download, enableSdi);
+			await hardware.flash(wlink, hexPath, chip, root, false, cancellation.token, config.download, enableSdi);
 		} finally {
 			hardwareBusy = false;
 			operations.delete(key);
@@ -2256,7 +2267,12 @@ export function activate(context: vscode.ExtensionContext): RvProjectExtensionAp
 			const lines = (id: string) => (values[id] ?? '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
 			const bool = (id: string) => values[id] === 'true';
 			if ('download_speed' in values) {
-				project.download = { speed: probeSpeed(values.download_speed), erase: bool('download_erase'), runAfterFlash: bool('download_run') };
+				project.download = {
+					speed: probeSpeed(values.download_speed),
+					buildBeforeFlash: bool('download_buildBeforeFlash'),
+					erase: bool('download_erase'),
+					runAfterFlash: bool('download_run')
+				};
 			}
 			if (Array.isArray(message.debugProfiles) && message.debugProfiles.length > 0) {
 				const sanitized = message.debugProfiles.map((p, idx) => {

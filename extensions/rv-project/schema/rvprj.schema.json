@@ -36,6 +36,7 @@
 		"defines": { "type": "array", "items": { "type": "string" } },
 		"download": { "type": "object", "properties": {
 			"speed": { "enum": ["low", "medium", "high"], "default": "high" },
+			"buildBeforeFlash": { "type": "boolean", "default": true, "description": "Rebuild the project automatically before downloading firmware." },
 			"erase": { "type": "boolean", "default": false, "description": "Erase the entire code flash before programming." },
 			"runAfterFlash": { "type": "boolean", "default": true, "description": "Reset and run after a standalone download." }
 		} },

@@ -59,6 +59,16 @@
 				"rvcode.language": { "type": "string", "enum": ["auto", "zh-cn", "en"], "default": "auto", "scope": "application", "description": "%language%" }
 			}
 		},
+		"keybindings": [
+			{ "command": "rvProject.build", "key": "f7", "when": "rvcode.projectToolbarState == 'idle' && !isInDiffEditor" },
+			{ "command": "rvProject.clean", "key": "shift+f7", "when": "rvcode.projectToolbarState == 'idle'" },
+			{ "command": "rvProject.flash", "key": "f8", "when": "rvcode.projectToolbarState == 'idle' && !inQuickOpen" },
+			{ "command": "rvProject.debug", "key": "ctrl+f5", "mac": "cmd+f5", "when": "rvcode.projectToolbarState == 'idle' && !inDebugMode" },
+			{ "command": "workbench.action.debug.stop", "key": "ctrl+f5", "mac": "cmd+f5", "when": "inDebugMode && debugType == 'rvcode-hardware'" },
+			{ "command": "rvProject.configure", "key": "alt+f7", "when": "rvcode.projectToolbarState == 'idle'" },
+			{ "command": "rvProject.analyze", "key": "ctrl+shift+f8", "when": "rvcode.projectToolbarState == 'idle'" },
+			{ "command": "rvProject.stop", "key": "ctrl+pausebreak", "when": "rvcode.projectToolbarState == 'busy'" }
+		],
 		"menus": {
 			"explorer/context": [
 				{ "command": "rvProject.create", "group": "rvcode@1" },
