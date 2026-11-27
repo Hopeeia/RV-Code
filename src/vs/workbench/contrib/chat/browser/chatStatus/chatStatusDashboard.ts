@@ -419,6 +419,9 @@ export class ChatStatusDashboard extends DomWidget {
 	}
 
 	private renderInlineSuggestionsSection(hasContentAbove: boolean): void {
+		if (!defaultChat) {
+			return;
+		}
 		const nonCollapsible = !!this.options?.disableQuickSettingsCollapsible;
 		const collapsed = !nonCollapsible && this.storageService.getBoolean(ChatStatusDashboard.QUICK_SETTINGS_COLLAPSED_KEY, StorageScope.PROFILE, true);
 
@@ -595,7 +598,7 @@ export class ChatStatusDashboard extends DomWidget {
 
 		let descriptionText: string | MarkdownString;
 		let descriptionClass = '.description';
-		if (newUser && anonymousUser) {
+		if (newUser && anonymousUser && defaultChat?.provider) {
 			descriptionText = new MarkdownString(localize({ key: 'activeDescriptionAnonymous', comment: ['{Locked="]({2})"}', '{Locked="]({3})"}'] }, "By continuing with {0} Copilot, you agree to {1}'s [Terms]({2}) and [Privacy Statement]({3})", defaultChat.provider.default.name, defaultChat.provider.default.name, defaultChat.termsStatementUrl, defaultChat.privacyStatementUrl), { isTrusted: true });
 			descriptionClass = `${descriptionClass}.terms`;
 		} else if (newUser) {
@@ -620,7 +623,7 @@ export class ChatStatusDashboard extends DomWidget {
 		}
 
 		let commandId: string;
-		if (newUser && anonymousUser) {
+		if (newUser && anonymousUser && defaultChat?.provider) {
 			commandId = 'workbench.action.chat.triggerSetupAnonymousWithoutDialog';
 		} else {
 			commandId = 'workbench.action.chat.triggerSetup';
@@ -1293,7 +1296,7 @@ export class ChatStatusDashboard extends DomWidget {
 		}));
 
 		this._store.add(this.configurationService.onDidChangeConfiguration(e => {
-			if (e.affectsConfiguration(defaultChat.completionsEnablementSetting)) {
+			if (defaultChat?.completionsEnablementSetting && e.affectsConfiguration(defaultChat.completionsEnablementSetting)) {
 				button.enabled = isEnabled();
 			}
 			updateIntervalTimer();
