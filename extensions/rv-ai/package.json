@@ -53,6 +53,20 @@
 							"title": "%provider.cfg.model%",
 							"description": "%provider.cfg.modelDesc%",
 							"default": ""
+						},
+						"contextWindow": {
+							"type": "string",
+							"title": "%provider.cfg.contextWindow%",
+							"description": "%provider.cfg.contextWindowDesc%",
+							"enum": [
+								"auto",
+								"128k",
+								"200k",
+								"256k",
+								"512k",
+								"1M"
+							],
+							"default": "auto"
 						}
 					},
 					"required": [
@@ -77,6 +91,20 @@
 							"type": "string",
 							"title": "%provider.cfg.baseUrl%",
 							"default": "https://api.deepseek.com/v1"
+						},
+						"contextWindow": {
+							"type": "string",
+							"title": "%provider.cfg.contextWindow%",
+							"description": "%provider.cfg.contextWindowDesc%",
+							"enum": [
+								"auto",
+								"64k",
+								"128k",
+								"256k",
+								"512k",
+								"1M"
+							],
+							"default": "auto"
 						}
 					},
 					"required": [
@@ -101,6 +129,20 @@
 							"type": "string",
 							"title": "%provider.cfg.baseUrl%",
 							"default": "https://api.openai.com/v1"
+						},
+						"contextWindow": {
+							"type": "string",
+							"title": "%provider.cfg.contextWindow%",
+							"description": "%provider.cfg.contextWindowDesc%",
+							"enum": [
+								"auto",
+								"128k",
+								"200k",
+								"256k",
+								"512k",
+								"1M"
+							],
+							"default": "auto"
 						}
 					},
 					"required": [
@@ -131,6 +173,18 @@
 							"title": "%provider.cfg.model%",
 							"description": "%provider.cfg.anthropicModelDesc%",
 							"default": "claude-sonnet-4-5"
+						},
+						"contextWindow": {
+							"type": "string",
+							"title": "%provider.cfg.contextWindow%",
+							"description": "%provider.cfg.contextWindowDesc%",
+							"enum": [
+								"auto",
+								"200k",
+								"512k",
+								"1M"
+							],
+							"default": "auto"
 						}
 					},
 					"required": [
@@ -150,6 +204,20 @@
 							"title": "%provider.cfg.ollamaUrl%",
 							"description": "%provider.cfg.ollamaUrlDesc%",
 							"default": "http://127.0.0.1:11434"
+						},
+						"contextWindow": {
+							"type": "string",
+							"title": "%provider.cfg.contextWindow%",
+							"description": "%provider.cfg.contextWindowDesc%",
+							"enum": [
+								"auto",
+								"64k",
+								"128k",
+								"256k",
+								"512k",
+								"1M"
+							],
+							"default": "auto"
 						}
 					},
 					"required": [

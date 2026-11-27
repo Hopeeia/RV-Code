@@ -14,6 +14,8 @@
 	"provider.cfg.anthropicModelDesc": "Comma-separated Claude model IDs (e.g. claude-sonnet-4-5, claude-haiku-4-5).",
 	"provider.cfg.ollamaUrl": "Ollama Server URL",
 	"provider.cfg.ollamaUrlDesc": "Base URL of the local Ollama server (auto-discovers installed models).",
+	"provider.cfg.contextWindow": "Context Window",
+	"provider.cfg.contextWindowDesc": "Maximum input context window (select 1M for 1,000,000-token extended context; auto detects 1M-capable models).",
 	"participant.description": "RV-Code RISC-V embedded engineering assistant (code, build, flash, test, debug & logs).",
 	"toolset.description": "RV-Code RISC-V embedded development tools (code, build, analyze, flash, test, debug, logs).",
 	"cmd.build": "Build the active RISC-V firmware and diagnose errors",

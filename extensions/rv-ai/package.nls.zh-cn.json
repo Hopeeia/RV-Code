@@ -14,6 +14,8 @@
 	"provider.cfg.anthropicModelDesc": "多个 Claude 模型用逗号分隔（如 claude-sonnet-4-5, claude-haiku-4-5）。",
 	"provider.cfg.ollamaUrl": "Ollama 服务地址",
 	"provider.cfg.ollamaUrlDesc": "本地 Ollama 服务 URL（将自动扫描已安装的本地模型）。",
+	"provider.cfg.contextWindow": "上下文窗口",
+	"provider.cfg.contextWindowDesc": "最大输入上下文长度（选择 1M 可启用 1,000,000 tokens 超长上下文；auto 自动识别支持 1M 的模型）。",
 	"participant.description": "RV-Code RISC-V 嵌入式开发助手（支持代码编写、编译、分析、烧录、测试、调试与查看日志）。",
 	"toolset.description": "RV-Code RISC-V 嵌入式全流程工具集（代码读写、编译、静态分析、烧录、测试、调试、日志）。",
 	"cmd.build": "编译当前 RISC-V 固件并诊断编译报错",

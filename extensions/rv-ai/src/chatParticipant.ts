@@ -34,30 +34,16 @@ function selectToolsForRequest(request: vscode.ChatRequest): vscode.LanguageMode
 	}));
 }
 
+function estimateTokens(text: string): number {
+	return Math.ceil(text.length / 3.5);
+}
+
 function buildConversationHistory(
 	chatContext: vscode.ChatContext,
-	request: vscode.ChatRequest
+	request: vscode.ChatRequest,
+	maxInputTokens: number
 ): vscode.LanguageModelChatMessage[] {
-	const messages: vscode.LanguageModelChatMessage[] = [
-		vscode.LanguageModelChatMessage.User(`[System Instructions]\n${SYSTEM_PROMPT}`)
-	];
-
-	for (const turn of chatContext.history.slice(-8)) {
-		if (turn instanceof vscode.ChatRequestTurn) {
-			messages.push(vscode.LanguageModelChatMessage.User(turn.prompt));
-		} else if (turn instanceof vscode.ChatResponseTurn) {
-			const parts: string[] = [];
-			for (const item of turn.response) {
-				if (item instanceof vscode.ChatResponseMarkdownPart) {
-					parts.push(item.value.value);
-				}
-			}
-			if (parts.length > 0) {
-				messages.push(vscode.LanguageModelChatMessage.Assistant(parts.join('')));
-			}
-		}
-	}
-
+	const systemMessage = `[System Instructions]\n${SYSTEM_PROMPT}`;
 	const commandPrefix = request.command && COMMAND_HINTS[request.command]
 		? `[Slash Command /${request.command}] ${COMMAND_HINTS[request.command]}\n\n`
 		: '';
@@ -77,8 +63,46 @@ function buildConversationHistory(
 		commandPrefix + (request.prompt || (request.command ? `Execute /${request.command}.` : '')),
 		refContext ? `\n${refContext}` : ''
 	].join('');
-	messages.push(vscode.LanguageModelChatMessage.User(userPrompt));
-	return messages;
+
+	// Dynamically pack conversation history up to ~75% of the model's context window (supports up to 1M tokens)
+	const historyBudget = Math.max(8_000, Math.floor((maxInputTokens || 128_000) * 0.75) - estimateTokens(systemMessage) - estimateTokens(userPrompt));
+	const historyMessages: vscode.LanguageModelChatMessage[] = [];
+	let usedTokens = 0;
+
+	for (let i = chatContext.history.length - 1; i >= 0; i--) {
+		const turn = chatContext.history[i];
+		let msg: vscode.LanguageModelChatMessage | undefined;
+		let text = '';
+		if (turn instanceof vscode.ChatRequestTurn) {
+			text = turn.prompt;
+			msg = vscode.LanguageModelChatMessage.User(text);
+		} else if (turn instanceof vscode.ChatResponseTurn) {
+			const parts: string[] = [];
+			for (const item of turn.response) {
+				if (item instanceof vscode.ChatResponseMarkdownPart) {
+					parts.push(item.value.value);
+				}
+			}
+			if (parts.length > 0) {
+				text = parts.join('');
+				msg = vscode.LanguageModelChatMessage.Assistant(text);
+			}
+		}
+		if (!msg) { continue; }
+		const cost = estimateTokens(text);
+		if (historyMessages.length >= 8 && usedTokens + cost > historyBudget) {
+			break;
+		}
+		usedTokens += cost;
+		historyMessages.push(msg);
+	}
+	historyMessages.reverse();
+
+	return [
+		vscode.LanguageModelChatMessage.User(systemMessage),
+		...historyMessages,
+		vscode.LanguageModelChatMessage.User(userPrompt)
+	];
 }
 
 async function resolveModel(request: vscode.ChatRequest): Promise<vscode.LanguageModelChat | undefined> {
@@ -105,7 +129,11 @@ export function registerRvChatParticipant(context: vscode.ExtensionContext): voi
 		}
 
 		const tools = selectToolsForRequest(request);
-		const messages = buildConversationHistory(chatContext, request);
+		const modelConfig = (request as { modelConfiguration?: Record<string, unknown> }).modelConfiguration;
+		const effectiveMaxInput = typeof modelConfig?.contextWindow === 'string' && modelConfig.contextWindow.toLowerCase() === '1m'
+			? Math.max(model.maxInputTokens || 0, 1_000_000)
+			: (model.maxInputTokens || 128_000);
+		const messages = buildConversationHistory(chatContext, request, effectiveMaxInput);
 		const maxRounds = vscode.workspace.getConfiguration('rvcode.ai').get<number>('maxToolRounds', 16);
 
 		for (let round = 0; round < maxRounds; round++) {

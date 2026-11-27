@@ -21,7 +21,40 @@ interface EndpointSpec {
 }
 
 export interface RvLanguageModelInfo extends vscode.LanguageModelChatInformation {
+	readonly maxContextWindowTokens?: number;
+	readonly configurationSchema?: Record<string, unknown>;
 	readonly _endpoint: EndpointSpec;
+}
+
+const CONTEXT_WINDOW_PRESETS: Record<string, number> = {
+	'64k': 64_000,
+	'128k': 128_000,
+	'200k': 200_000,
+	'256k': 256_000,
+	'512k': 512_000,
+	'1m': 1_000_000
+};
+
+const ONE_MILLION_MODEL_RE = /(gpt-4\.1|gpt-5|gemini-1\.5|gemini-2|gemini-3|qwen-long|qwen3|[-_:]1m\b)/i;
+
+export function resolveContextWindowTokens(setting: unknown, modelId: string, defaultTokens: number): number {
+	if (typeof setting === 'number' && Number.isFinite(setting) && setting >= 4_096) {
+		return Math.min(Math.round(setting), 2_000_000);
+	}
+	const raw = asString(setting).toLowerCase();
+	if (raw && raw !== 'auto' && raw !== 'default') {
+		if (CONTEXT_WINDOW_PRESETS[raw] !== undefined) {
+			return CONTEXT_WINDOW_PRESETS[raw];
+		}
+		const num = Number(raw.replace(/[,_]/g, ''));
+		if (Number.isFinite(num) && num >= 4_096) {
+			return Math.min(Math.round(num), 2_000_000);
+		}
+	}
+	if (ONE_MILLION_MODEL_RE.test(modelId)) {
+		return 1_000_000;
+	}
+	return defaultTokens;
 }
 
 interface OpenAiMessage {
@@ -309,16 +342,23 @@ async function streamAnthropicResponse(
 		body.tools = anthropicTools;
 	}
 
+	const use1MContext = model.maxInputTokens >= 1_000_000
+		|| asString(options.modelConfiguration?.contextWindow).toLowerCase() === '1m';
+	const headers: Record<string, string> = {
+		'Content-Type': 'application/json',
+		'x-api-key': apiKey,
+		'anthropic-version': '2023-06-01'
+	};
+	if (use1MContext) {
+		headers['anthropic-beta'] = 'context-1m-2025-08-07';
+	}
+
 	const controller = new AbortController();
 	const cancelSub = token.onCancellationRequested(() => controller.abort());
 	try {
 		const response = await fetch(endpoint, {
 			method: 'POST',
-			headers: {
-				'Content-Type': 'application/json',
-				'x-api-key': apiKey,
-				'anthropic-version': '2023-06-01'
-			},
+			headers,
 			body: JSON.stringify(body),
 			signal: controller.signal
 		});
@@ -399,21 +439,43 @@ export class NativeChatModelProvider implements vscode.LanguageModelChatProvider
 			return [];
 		}
 
-		const makeModel = (id: string, endpoint: EndpointSpec, detail: string, maxInput = 128_000, maxOutput = 8_192): RvLanguageModelInfo => ({
-			id,
-			name: id,
-			family: id,
-			version: '1.0',
-			detail,
-			tooltip: `${detail} (${endpoint.baseUrl})`,
-			maxInputTokens: maxInput,
-			maxOutputTokens: maxOutput,
-			capabilities: {
-				toolCalling: true,
-				imageInput: false
-			},
-			_endpoint: endpoint
-		});
+		const makeModel = (id: string, endpoint: EndpointSpec, detail: string, defaultMaxInput = 128_000, maxOutput = 8_192): RvLanguageModelInfo => {
+			const maxInput = resolveContextWindowTokens(cfg.contextWindow, id, defaultMaxInput);
+			const contextTag = maxInput >= 1_000_000 ? '1M' : `${Math.round(maxInput / 1000)}k`;
+			return {
+				id,
+				name: id,
+				family: id,
+				version: '1.0',
+				detail: `${detail} · ${contextTag}`,
+				tooltip: `${detail} (${endpoint.baseUrl}, Context: ${contextTag})`,
+				maxInputTokens: maxInput,
+				maxOutputTokens: maxOutput,
+				maxContextWindowTokens: maxInput,
+				configurationSchema: {
+					type: 'object',
+					properties: {
+						contextWindow: {
+							type: 'string',
+							title: 'Context Window',
+							group: 'navigation',
+							enum: ['default', '1M'],
+							enumItemLabels: [contextTag === '1M' ? 'Default (1M)' : `Default (${contextTag})`, '1M'],
+							enumDescriptions: [
+								`Use provider/model default context window (${contextTag})`,
+								'Enable 1M (1,000,000 tokens) extended context window'
+							],
+							default: maxInput >= 1_000_000 ? '1M' : 'default'
+						}
+					}
+				},
+				capabilities: {
+					toolCalling: true,
+					imageInput: false
+				},
+				_endpoint: endpoint
+			};
+		};
 
 		if (this.vendor === 'ollama') {
 			const rawUrl = normalizeBaseUrl(asString(cfg.url), 'http://127.0.0.1:11434');

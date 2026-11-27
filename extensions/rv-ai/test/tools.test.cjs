@@ -44,6 +44,7 @@ test('manifest contributes native Chat tools/participant/provider with ZERO extr
 	assert.deepEqual(vendors, ['openai-compatible', 'deepseek', 'openai', 'anthropic', 'ollama']);
 	for (const p of c.languageModelChatProviders) {
 		assert.equal(p.configuration?.type, 'object', `${p.vendor} must declare native configuration schema`);
+		assert.ok(p.configuration.properties?.contextWindow?.enum?.includes('1M'), `${p.vendor} must include 1M context window option`);
 	}
 	const cfgProps = Object.keys(c.configuration.properties);
 	assert.equal(cfgProps.includes('rvcode.ai.apiKey'), false, 'must not duplicate API key outside native Manage Models');
@@ -51,25 +52,34 @@ test('manifest contributes native Chat tools/participant/provider with ZERO extr
 	assert.equal(cfgProps.includes('rvcode.ai.model'), false, 'must not duplicate model outside native Manage Models');
 });
 
-test('NativeChatModelProvider reads native Manage Models options.configuration directly', async () => {
+test('NativeChatModelProvider reads native Manage Models options.configuration and 1M context', async () => {
 	const stub = {
 		EventEmitter: class { event = () => ({ dispose() { } }); fire() { } dispose() { } }
 	};
-	const { NativeChatModelProvider } = loadWithVscodeStub(path.join(extRoot, 'out/openaiProvider.js'), stub);
+	const { NativeChatModelProvider, resolveContextWindowTokens } = loadWithVscodeStub(path.join(extRoot, 'out/openaiProvider.js'), stub);
+	assert.equal(resolveContextWindowTokens('1M', 'deepseek-chat', 64_000), 1_000_000);
+	assert.equal(resolveContextWindowTokens('512k', 'deepseek-chat', 64_000), 512_000);
+	assert.equal(resolveContextWindowTokens('auto', 'gpt-4.1', 128_000), 1_000_000);
+	assert.equal(resolveContextWindowTokens('auto', 'deepseek-chat', 64_000), 64_000);
+
 	const oai = new NativeChatModelProvider('openai-compatible');
 	// Unconfigured returns empty list
 	assert.deepEqual(await oai.provideLanguageModelChatInformation({ silent: true }), []);
-	// Configured via native Manage Models returns tool-calling models carrying endpoint credentials
+	// Configured via native Manage Models with 1M context returns tool-calling models carrying endpoint credentials
 	const models = await oai.provideLanguageModelChatInformation({
 		silent: true,
 		configuration: {
 			baseUrl: 'https://api.deepseek.com/v1',
 			apiKey: 'sk-test-secret',
-			model: 'deepseek-chat, deepseek-reasoner'
+			model: 'deepseek-chat, deepseek-reasoner',
+			contextWindow: '1M'
 		}
 	});
 	assert.deepEqual(models.map(m => m.id), ['deepseek-chat', 'deepseek-reasoner']);
 	assert.equal(models[0].capabilities.toolCalling, true);
+	assert.equal(models[0].maxInputTokens, 1_000_000);
+	assert.equal(models[0].maxContextWindowTokens, 1_000_000);
+	assert.ok(models[0].configurationSchema?.properties?.contextWindow?.enum?.includes('1M'));
 	assert.equal(models[0]._endpoint.baseUrl, 'https://api.deepseek.com/v1');
 	assert.equal(models[0]._endpoint.apiKey, 'sk-test-secret');
 	oai.dispose();
