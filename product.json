@@ -41,6 +41,13 @@
 	"disableWorkbenchAccounts": true,
 	"disableBuiltInChat": false,
 	"excludedExtensionIds": ["github.copilot", "github.copilot-chat", "vscode.github-authentication", "vscode.microsoft-authentication"],
+	"extensionEnabledApiProposals": {
+		"rvcode.rv-ai": [
+			"defaultChatParticipant",
+			"chatParticipantAdditions",
+			"contribLanguageModelToolSets"
+		]
+	},
 	"trustedExtensionAuthAccess": {},
 	"onboardingKeymaps": [
 		{

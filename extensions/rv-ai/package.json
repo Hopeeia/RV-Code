@@ -9,6 +9,11 @@
 		"vscode": "^1.100.0"
 	},
 	"main": "./out/extension",
+	"enabledApiProposals": [
+		"defaultChatParticipant",
+		"chatParticipantAdditions",
+		"contribLanguageModelToolSets"
+	],
 	"activationEvents": [
 		"onStartupFinished"
 	],
