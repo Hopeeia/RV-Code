@@ -317,12 +317,17 @@ export function fromGithub({ name, version, repo, sha256, metadata }: IExtension
  */
 const nativeExtensions = [
 	'git',
-	'microsoft-authentication',
 	'rv-project',
 ];
 
 const excludedExtensions = [
 	'copilot',
+	'microsoft-authentication',
+	'github-authentication',
+	'github',
+	'mermaid-markdown-features',
+	'ipynb',
+	'notebook-renderers',
 	'vscode-api-tests',
 	'vscode-colorize-tests',
 	'vscode-colorize-perf-tests',
