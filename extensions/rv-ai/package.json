@@ -25,8 +25,132 @@
 	"contributes": {
 		"languageModelChatProviders": [
 			{
-				"vendor": "rvcode-openai",
-				"displayName": "%provider.displayName%"
+				"vendor": "openai-compatible",
+				"displayName": "%provider.openaiCompatible%",
+				"icon": "$(sparkle)",
+				"configuration": {
+					"type": "object",
+					"properties": {
+						"baseUrl": {
+							"type": "string",
+							"title": "%provider.cfg.baseUrl%",
+							"description": "%provider.cfg.baseUrlDesc%",
+							"default": "https://api.openai.com/v1"
+						},
+						"apiKey": {
+							"type": "string",
+							"secret": true,
+							"title": "API Key",
+							"description": "%provider.cfg.apiKeyOptional%"
+						},
+						"model": {
+							"type": "string",
+							"title": "%provider.cfg.model%",
+							"description": "%provider.cfg.modelDesc%",
+							"default": ""
+						}
+					},
+					"required": [
+						"baseUrl"
+					]
+				}
+			},
+			{
+				"vendor": "deepseek",
+				"displayName": "DeepSeek",
+				"icon": "$(hubot)",
+				"configuration": {
+					"type": "object",
+					"properties": {
+						"apiKey": {
+							"type": "string",
+							"secret": true,
+							"title": "API Key",
+							"description": "%provider.cfg.deepseekKey%"
+						},
+						"baseUrl": {
+							"type": "string",
+							"title": "%provider.cfg.baseUrl%",
+							"default": "https://api.deepseek.com/v1"
+						}
+					},
+					"required": [
+						"apiKey"
+					]
+				}
+			},
+			{
+				"vendor": "openai",
+				"displayName": "OpenAI",
+				"icon": "$(sparkle)",
+				"configuration": {
+					"type": "object",
+					"properties": {
+						"apiKey": {
+							"type": "string",
+							"secret": true,
+							"title": "API Key",
+							"description": "%provider.cfg.openaiKey%"
+						},
+						"baseUrl": {
+							"type": "string",
+							"title": "%provider.cfg.baseUrl%",
+							"default": "https://api.openai.com/v1"
+						}
+					},
+					"required": [
+						"apiKey"
+					]
+				}
+			},
+			{
+				"vendor": "anthropic",
+				"displayName": "Anthropic (Claude)",
+				"icon": "$(sparkle)",
+				"configuration": {
+					"type": "object",
+					"properties": {
+						"apiKey": {
+							"type": "string",
+							"secret": true,
+							"title": "API Key",
+							"description": "%provider.cfg.anthropicKey%"
+						},
+						"baseUrl": {
+							"type": "string",
+							"title": "%provider.cfg.baseUrl%",
+							"default": "https://api.anthropic.com"
+						},
+						"model": {
+							"type": "string",
+							"title": "%provider.cfg.model%",
+							"description": "%provider.cfg.anthropicModelDesc%",
+							"default": "claude-sonnet-4-5"
+						}
+					},
+					"required": [
+						"apiKey"
+					]
+				}
+			},
+			{
+				"vendor": "ollama",
+				"displayName": "%provider.ollama%",
+				"icon": "$(vm)",
+				"configuration": {
+					"type": "object",
+					"properties": {
+						"url": {
+							"type": "string",
+							"title": "%provider.cfg.ollamaUrl%",
+							"description": "%provider.cfg.ollamaUrlDesc%",
+							"default": "http://127.0.0.1:11434"
+						}
+					},
+					"required": [
+						"url"
+					]
+				}
 			}
 		],
 		"chatParticipants": [
@@ -36,6 +160,9 @@
 				"fullName": "RV-Code AI",
 				"description": "%participant.description%",
 				"isDefault": true,
+				"locations": [
+					"panel"
+				],
 				"modes": [
 					"agent",
 					"ask",
@@ -280,7 +407,7 @@
 						},
 						"buildFirst": {
 							"type": "boolean",
-							"description": "Build firmware before flashing (default true when action is 'flash')."
+							"description": "Build firmware before flashing (defaults to project download.buildBeforeFlash setting, which is true)."
 						},
 						"erase": {
 							"type": "boolean",
@@ -513,29 +640,6 @@
 		"configuration": {
 			"title": "RV-Code AI",
 			"properties": {
-				"rvcode.ai.baseUrl": {
-					"type": "string",
-					"default": "https://api.openai.com/v1",
-					"description": "%cfg.baseUrl%"
-				},
-				"rvcode.ai.apiKey": {
-					"type": "string",
-					"default": "",
-					"description": "%cfg.apiKey%"
-				},
-				"rvcode.ai.model": {
-					"type": "string",
-					"default": "gpt-4o",
-					"description": "%cfg.model%"
-				},
-				"rvcode.ai.models": {
-					"type": "array",
-					"items": {
-						"type": "string"
-					},
-					"default": [],
-					"description": "%cfg.models%"
-				},
 				"rvcode.ai.maxToolRounds": {
 					"type": "integer",
 					"default": 16,

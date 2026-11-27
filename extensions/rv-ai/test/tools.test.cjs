@@ -38,7 +38,41 @@ test('manifest contributes native Chat tools/participant/provider with ZERO extr
 	assert.deepEqual(c.languageModelToolSets[0].tools, toolNames);
 	assert.equal(c.chatParticipants[0].isDefault, true);
 	assert.equal(c.chatParticipants[0].id, 'rvcode.ai');
-	assert.equal(c.languageModelChatProviders[0].vendor, 'rvcode-openai');
+
+	// Verify native Manage Models providers are unified (no separate rvcode.ai.baseUrl/apiKey/model settings)
+	const vendors = c.languageModelChatProviders.map(p => p.vendor);
+	assert.deepEqual(vendors, ['openai-compatible', 'deepseek', 'openai', 'anthropic', 'ollama']);
+	for (const p of c.languageModelChatProviders) {
+		assert.equal(p.configuration?.type, 'object', `${p.vendor} must declare native configuration schema`);
+	}
+	const cfgProps = Object.keys(c.configuration.properties);
+	assert.equal(cfgProps.includes('rvcode.ai.apiKey'), false, 'must not duplicate API key outside native Manage Models');
+	assert.equal(cfgProps.includes('rvcode.ai.baseUrl'), false, 'must not duplicate baseUrl outside native Manage Models');
+	assert.equal(cfgProps.includes('rvcode.ai.model'), false, 'must not duplicate model outside native Manage Models');
+});
+
+test('NativeChatModelProvider reads native Manage Models options.configuration directly', async () => {
+	const stub = {
+		EventEmitter: class { event = () => ({ dispose() { } }); fire() { } dispose() { } }
+	};
+	const { NativeChatModelProvider } = loadWithVscodeStub(path.join(extRoot, 'out/openaiProvider.js'), stub);
+	const oai = new NativeChatModelProvider('openai-compatible');
+	// Unconfigured returns empty list
+	assert.deepEqual(await oai.provideLanguageModelChatInformation({ silent: true }), []);
+	// Configured via native Manage Models returns tool-calling models carrying endpoint credentials
+	const models = await oai.provideLanguageModelChatInformation({
+		silent: true,
+		configuration: {
+			baseUrl: 'https://api.deepseek.com/v1',
+			apiKey: 'sk-test-secret',
+			model: 'deepseek-chat, deepseek-reasoner'
+		}
+	});
+	assert.deepEqual(models.map(m => m.id), ['deepseek-chat', 'deepseek-reasoner']);
+	assert.equal(models[0].capabilities.toolCalling, true);
+	assert.equal(models[0]._endpoint.baseUrl, 'https://api.deepseek.com/v1');
+	assert.equal(models[0]._endpoint.apiKey, 'sk-test-secret');
+	oai.dispose();
 });
 
 test('registerRvLanguageModelTools registers every declared languageModelTool', () => {

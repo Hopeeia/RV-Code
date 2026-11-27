@@ -96,9 +96,11 @@ export function registerRvChatParticipant(context: vscode.ExtensionContext): voi
 	) => {
 		const model = await resolveModel(request);
 		if (!model) {
-			stream.markdown(
-				'未检测到可用的 AI 模型。请在原生 **设置 (Settings)** 中搜索 `rvcode.ai` 配置 OpenAI 兼容接口（`rvcode.ai.baseUrl`、`rvcode.ai.apiKey`、`rvcode.ai.model`），或在 Chat 模型选择器中启用其他模型提供者。'
+			const msg = new vscode.MarkdownString(
+				'尚未配置可用的 AI 模型。请点击原生 Chat 界面中的 **[管理语言模型 (Manage Language Models)](command:workbench.action.chat.manage)** 添加模型提供商（支持 OpenAI 兼容接口 / DeepSeek / OpenAI / Anthropic / Ollama），配置完成后即可直接调用全部 RISC-V 编译、烧录、测试、调试与日志工具。'
 			);
+			msg.isTrusted = { enabledCommands: ['workbench.action.chat.manage'] };
+			stream.markdown(msg);
 			return;
 		}
 
