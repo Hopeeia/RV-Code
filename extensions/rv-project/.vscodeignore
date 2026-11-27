@@ -1,7 +1,10 @@
 src/**
 test/**
+out/**
 tsconfig.json
+**/*.tsbuildinfo
 esbuild.mts
+package-lock.json
 **/*.map
 bin/*.pdb
 bin/*.ilk

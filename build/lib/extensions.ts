@@ -196,6 +196,10 @@ function fromLocalEsbuild(extensionPath: string, esbuildConfigFileName: string):
 						if (buildIndex !== -1) {
 							return filePath.endsWith('.node');
 						}
+						const prebuildsIndex = parts.indexOf('prebuilds');
+						if (prebuildsIndex !== -1 && parts[prebuildsIndex + 1]) {
+							return parts[prebuildsIndex + 1].startsWith(`${process.platform}-`);
+						}
 						return true;
 					})
 			);

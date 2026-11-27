@@ -10,7 +10,7 @@ run({
 	platform: 'node',
 	entryPoints: { extension: path.join(import.meta.dirname, 'src', 'extension.ts') },
 	srcDir: path.join(import.meta.dirname, 'src'),
-	outdir: path.join(import.meta.dirname, 'out'),
+	outdir: path.join(import.meta.dirname, 'dist'),
 	additionalOptions: { external: ['vscode', '@serialport/bindings-cpp'] },
 	beforeBuild: () => {
 		const result = spawnSync(process.execPath, [path.join(import.meta.dirname, '../../scripts/build-rv-project.mjs')], { stdio: 'inherit', shell: false });
