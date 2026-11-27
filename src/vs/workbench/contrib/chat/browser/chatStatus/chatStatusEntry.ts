@@ -143,23 +143,6 @@ export class ChatStatusBarEntry extends Disposable implements IWorkbenchContribu
 		super();
 
 		this.quotaResumeState = this.readPersistedQuotaResumeState();
-		lifecycleService.when(LifecyclePhase.Restored).then(() => {
-			if (!this._store.isDisposed) {
-				this.promo = this._register(this.instantiationService.createInstance(ChatStatusPromo));
-				this._register(this.promo.onDidChange(() => this.update()));
-				this.update();
-			}
-		}).catch(onUnexpectedError);
-		this._register(this.statusbarService.onDidChangeEntryVisibility(e => {
-			if (e.id === 'chat.statusBarEntry') {
-				this.update();
-			}
-		}));
-		this._register(this.layoutService.onDidChangePartVisibility(e => {
-			if (e.partId === Parts.STATUSBAR_PART) {
-				this.update();
-			}
-		}));
 
 		this.dashboardTooltip = {
 			element: (token: CancellationToken) => {
@@ -182,6 +165,28 @@ export class ChatStatusBarEntry extends Disposable implements IWorkbenchContribu
 			}
 		};
 
+		if (!product.defaultChatAgent) {
+			return;
+		}
+
+		lifecycleService.when(LifecyclePhase.Restored).then(() => {
+			if (!this._store.isDisposed) {
+				this.promo = this._register(this.instantiationService.createInstance(ChatStatusPromo));
+				this._register(this.promo.onDidChange(() => this.update()));
+				this.update();
+			}
+		}).catch(onUnexpectedError);
+		this._register(this.statusbarService.onDidChangeEntryVisibility(e => {
+			if (e.id === 'chat.statusBarEntry') {
+				this.update();
+			}
+		}));
+		this._register(this.layoutService.onDidChangePartVisibility(e => {
+			if (e.partId === Parts.STATUSBAR_PART) {
+				this.update();
+			}
+		}));
+
 		this.update();
 
 		this.registerListeners();
@@ -190,6 +195,9 @@ export class ChatStatusBarEntry extends Disposable implements IWorkbenchContribu
 	}
 
 	private update(): void {
+		if (!product.defaultChatAgent) {
+			return;
+		}
 		const sentiment = this.chatEntitlementService.sentiment;
 		if (!sentiment.hidden) {
 			const props = this.getEntryProps();
