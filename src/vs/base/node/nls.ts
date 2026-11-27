@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { join } from '../common/path.js';
+import { createHash } from 'crypto';
 import { promises } from 'fs';
 import { mark } from '../common/performance.js';
 import { ILanguagePacks, INLSConfiguration } from '../../nls.js';
@@ -58,7 +59,7 @@ export async function resolveNLSConfiguration({ userLocale, osLocale, userDataPa
 	}
 
 	try {
-		const languagePacks = await getLanguagePackConfigurations(userDataPath);
+		const languagePacks = await getLanguagePackConfigurations(userDataPath, nlsMetadataPath);
 		if (!languagePacks) {
 			return defaultNLSConfiguration(userLocale, osLocale, nlsMetadataPath);
 		}
@@ -173,13 +174,93 @@ export async function resolveNLSConfiguration({ userLocale, osLocale, userDataPa
  *
  * The file is updated whenever a new language pack is installed or removed.
  */
-async function getLanguagePackConfigurations(userDataPath: string): Promise<ILanguagePacks | undefined> {
-	const configFile = join(userDataPath, 'languagepacks.json');
+async function getBuiltInLanguagePackConfigurations(nlsMetadataPath: string): Promise<ILanguagePacks> {
+	const result: Record<string, {
+		hash: string;
+		label: string | undefined;
+		extensions: { extensionIdentifier: { id: string; uuid?: string }; version: string }[];
+		translations: { [id: string]: string };
+	}> = {};
+	const extensionsRoot = join(nlsMetadataPath, '..', 'extensions');
 	try {
-		return JSON.parse(await promises.readFile(configFile, 'utf-8'));
-	} catch (err) {
-		return undefined; // Do nothing. If we can't read the file we have no language pack config.
+		const entries = await promises.readdir(extensionsRoot, { withFileTypes: true });
+		for (const entry of entries) {
+			if (!entry.isDirectory()) {
+				continue;
+			}
+			const extensionDir = join(extensionsRoot, entry.name);
+			const manifestPath = join(extensionDir, 'package.json');
+			let manifest: {
+				publisher?: string;
+				name?: string;
+				version?: string;
+				contributes?: {
+					localizations?: Array<{
+						languageId?: string;
+						languageName?: string;
+						localizedLanguageName?: string;
+						translations?: Array<{ id?: string; path?: string }>;
+					}>;
+				};
+			};
+			try {
+				manifest = JSON.parse(await promises.readFile(manifestPath, 'utf-8'));
+			} catch {
+				continue;
+			}
+			const localizations = manifest?.contributes?.localizations;
+			if (!Array.isArray(localizations) || !localizations.length) {
+				continue;
+			}
+			const extId = `${manifest.publisher ?? 'rvcode'}.${manifest.name ?? entry.name}`;
+			const version = manifest.version ?? '0.0.0';
+			for (const loc of localizations) {
+				if (typeof loc.languageId !== 'string' || !Array.isArray(loc.translations) || !loc.translations.length) {
+					continue;
+				}
+				const langId = loc.languageId.toLowerCase();
+				let pack = result[langId];
+				if (!pack) {
+					pack = {
+						hash: '',
+						label: loc.localizedLanguageName ?? loc.languageName,
+						extensions: [],
+						translations: {}
+					};
+					result[langId] = pack;
+				}
+				pack.extensions.push({ extensionIdentifier: { id: extId }, version });
+				for (const translation of loc.translations) {
+					if (typeof translation.id === 'string' && typeof translation.path === 'string') {
+						pack.translations[translation.id] = join(extensionDir, translation.path);
+					}
+				}
+			}
+		}
+		for (const pack of Object.values(result)) {
+			const md5 = createHash('md5');
+			for (const ext of pack.extensions) {
+				md5.update(ext.extensionIdentifier.uuid || ext.extensionIdentifier.id).update(ext.version);
+			}
+			pack.hash = md5.digest('hex');
+		}
+	} catch {
+		// Ignore missing built-in extensions folder
 	}
+	return result;
+}
+
+async function getLanguagePackConfigurations(userDataPath: string, nlsMetadataPath: string): Promise<ILanguagePacks | undefined> {
+	const builtIn = await getBuiltInLanguagePackConfigurations(nlsMetadataPath);
+	const configFile = join(userDataPath, 'languagepacks.json');
+	let userPacks: ILanguagePacks | undefined;
+	try {
+		userPacks = JSON.parse(await promises.readFile(configFile, 'utf-8'));
+	} catch {
+		userPacks = undefined;
+	}
+	const merged: ILanguagePacks = { ...builtIn, ...(userPacks ?? {}) };
+	return Object.keys(merged).length > 0 ? merged : undefined;
 }
 
 function resolveLanguagePackLanguage(languagePacks: ILanguagePacks, locale: string | undefined): string | undefined {

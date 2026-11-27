@@ -31,6 +31,8 @@ interface ILanguagePack {
 
 export class NativeLanguagePackService extends LanguagePackBaseService {
 	private readonly cache: LanguagePacksCache;
+	private readonly builtinExtensionsPath: string;
+	private builtInLanguagePacksPromise: Promise<{ [language: string]: ILanguagePack }> | undefined;
 
 	constructor(
 		@IExtensionManagementService private readonly extensionManagementService: IExtensionManagementService,
@@ -39,6 +41,7 @@ export class NativeLanguagePackService extends LanguagePackBaseService {
 		@ILogService private readonly logService: ILogService
 	) {
 		super(extensionGalleryService);
+		this.builtinExtensionsPath = environmentService.builtinExtensionsPath;
 		this.cache = this._register(new LanguagePacksCache(environmentService, logService));
 		this.extensionManagementService.registerParticipant({
 			postInstall: async (extension: ILocalExtension): Promise<void> => {
@@ -50,9 +53,74 @@ export class NativeLanguagePackService extends LanguagePackBaseService {
 		});
 	}
 
+	private getBuiltInLanguagePacks(): Promise<{ [language: string]: ILanguagePack }> {
+		this.builtInLanguagePacksPromise ??= this.scanBuiltInLanguagePacks();
+		return this.builtInLanguagePacksPromise;
+	}
+
+	private async scanBuiltInLanguagePacks(): Promise<{ [language: string]: ILanguagePack }> {
+		const packs: { [language: string]: ILanguagePack } = {};
+		try {
+			const entries = await fs.promises.readdir(this.builtinExtensionsPath, { withFileTypes: true });
+			for (const entry of entries) {
+				if (!entry.isDirectory()) {
+					continue;
+				}
+				const extDir = join(this.builtinExtensionsPath, entry.name);
+				let manifest: { publisher?: string; name?: string; version?: string; contributes?: { localizations?: ILocalizationContribution[] } };
+				try {
+					manifest = JSON.parse(await fs.promises.readFile(join(extDir, 'package.json'), 'utf8'));
+				} catch {
+					continue;
+				}
+				const localizations = manifest?.contributes?.localizations;
+				if (!Array.isArray(localizations) || !localizations.length) {
+					continue;
+				}
+				const extensionIdentifier: IExtensionIdentifier = { id: `${manifest.publisher ?? 'rvcode'}.${manifest.name ?? entry.name}` };
+				const version = manifest.version ?? '0.0.0';
+				for (const loc of localizations) {
+					if (!isValidLocalization(loc)) {
+						continue;
+					}
+					const langId = loc.languageId.toLowerCase();
+					let pack = packs[langId];
+					if (!pack) {
+						pack = {
+							hash: '',
+							extensions: [],
+							translations: {},
+							label: loc.localizedLanguageName ?? loc.languageName
+						};
+						packs[langId] = pack;
+					}
+					pack.extensions.push({ extensionIdentifier, version });
+					for (const translation of loc.translations) {
+						pack.translations[translation.id] = join(extDir, translation.path);
+					}
+				}
+			}
+			for (const langId of Object.keys(packs)) {
+				const md5 = createHash('md5');
+				for (const ext of packs[langId].extensions) {
+					md5.update(ext.extensionIdentifier.uuid || ext.extensionIdentifier.id).update(ext.version);
+				}
+				packs[langId].hash = md5.digest('hex');
+			}
+		} catch (error) {
+			this.logService.warn('Failed to scan built-in language packs', error);
+		}
+		return packs;
+	}
+
+	private async getMergedLanguagePacks(): Promise<{ [language: string]: ILanguagePack }> {
+		const [builtIn, user] = await Promise.all([this.getBuiltInLanguagePacks(), this.cache.getLanguagePacks()]);
+		return { ...builtIn, ...user };
+	}
+
 	async getBuiltInExtensionTranslationsUri(id: string, language: string): Promise<URI | undefined> {
-		const packs = await this.cache.getLanguagePacks();
-		const pack = packs[language];
+		const packs = await this.getMergedLanguagePacks();
+		const pack = packs[language.toLowerCase()] ?? packs[language];
 		if (!pack) {
 			this.logService.warn(`No language pack found for ${language}`);
 			return undefined;
@@ -63,7 +131,7 @@ export class NativeLanguagePackService extends LanguagePackBaseService {
 	}
 
 	async getInstalledLanguages(): Promise<Array<ILanguagePackItem>> {
-		const languagePacks = await this.cache.getLanguagePacks();
+		const languagePacks = await this.getMergedLanguagePacks();
 		const languages: ILanguagePackItem[] = Object.keys(languagePacks).map(locale => {
 			const languagePack = languagePacks[locale];
 			const baseQuickPick = this.createQuickPickItem(locale, languagePack.label);

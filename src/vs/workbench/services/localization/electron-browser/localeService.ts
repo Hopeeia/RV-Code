@@ -59,6 +59,9 @@ class NativeLocaleService implements ILocaleService {
 			// https://github.com/microsoft/vscode/blob/32d40cf44e893e87ac33ac4f08de1e5f7fe077fc/src/main.js#L238-L246
 			parse(content.value);
 		} catch (error) {
+			if ((error as { fileOperationResult?: number })?.fileOperationResult === 1 /* FILE_NOT_FOUND */) {
+				return true;
+			}
 			this.notificationService.notify({
 				severity: Severity.Error,
 				message: localize('argvInvalid', 'Unable to write display language. Please open the runtime settings, correct errors/warnings in it and try again.'),
