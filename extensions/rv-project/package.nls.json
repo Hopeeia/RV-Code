@@ -14,6 +14,7 @@
 	"analyze": "Analyze Project",
 	"flash": "Flash Firmware",
 	"debug": "Debug",
+	"debugConfig": "Debug Configurations",
 	"openDisassembly": "Open Disassembly Window",
 	"includeInBuild": "Include in Build",
 	"excludeFromBuild": "Exclude from Build",

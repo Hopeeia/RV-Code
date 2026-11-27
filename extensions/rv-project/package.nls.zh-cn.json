@@ -14,6 +14,7 @@
 	"analyze": "静态分析工程",
 	"flash": "烧录固件",
 	"debug": "调试固件",
+	"debugConfig": "调试配置（独立窗口）",
 	"openDisassembly": "打开纯汇编窗口",
 	"includeInBuild": "包含参与编译",
 	"excludeFromBuild": "排除编译",

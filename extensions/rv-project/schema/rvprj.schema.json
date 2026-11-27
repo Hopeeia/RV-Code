@@ -43,7 +43,34 @@
 			"speed": { "enum": ["low", "medium", "high"], "default": "high" },
 			"downloadBeforeDebug": { "type": "boolean", "default": true, "description": "Build and program the project before attaching." },
 			"resetOnAttach": { "type": "boolean", "default": true, "description": "Reset and halt at the reset vector on the initial attach." },
-			"connectUnderReset": { "type": "boolean", "default": false, "description": "Connect while holding NRST low." }
+			"connectUnderReset": { "type": "boolean", "default": false, "description": "Connect while holding NRST low." },
+			"activeProfileId": { "type": "string", "description": "Active debug configuration profile ID." },
+			"profiles": {
+				"type": "array",
+				"description": "Multiple debug configuration profiles (WCH-Link, custom remote GDB host:port, or custom external GDB server).",
+				"items": {
+					"type": "object",
+					"required": ["id", "name", "mode"],
+					"properties": {
+						"id": { "type": "string" },
+						"name": { "type": "string" },
+						"mode": { "enum": ["wchlink", "remote-gdb", "custom-server"] },
+						"buildBeforeDebug": { "type": "boolean", "default": true },
+						"program": { "type": "string" },
+						"gdbPath": { "type": "string" },
+						"speed": { "enum": ["low", "medium", "high"], "default": "high" },
+						"downloadBeforeDebug": { "type": "boolean", "default": true },
+						"resetOnAttach": { "type": "boolean", "default": true },
+						"connectUnderReset": { "type": "boolean", "default": false },
+						"host": { "type": "string", "default": "127.0.0.1" },
+						"port": { "type": "integer", "minimum": 1, "maximum": 65535, "default": 1234 },
+						"serverExecutable": { "type": "string" },
+						"serverArgs": { "type": "array", "items": { "type": "string" } },
+						"serverReadyPattern": { "type": "string" },
+						"initCommands": { "type": "array", "items": { "type": "string" } }
+					}
+				}
+			}
 		} },
 		"analysis": { "type": "object", "properties": { "checks": { "type": "string", "default": "-*,clang-analyzer-*,-clang-analyzer-optin.core.FixedAddressDereference,-clang-analyzer-core.NullPointerArithm,-clang-analyzer-deadcode.DeadStores" }, "warningsAsErrors": { "type": "boolean", "default": true } } },
 		"buildSettings": {

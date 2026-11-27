@@ -5,6 +5,7 @@
 import * as vscode from 'vscode';
 import { ChildProcess, spawn, execFile } from 'node:child_process';
 import { access } from 'node:fs/promises';
+import * as net from 'node:net';
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline';
@@ -14,9 +15,91 @@ const exec = promisify(execFile);
 const debugType = 'rvcode-hardware';
 const executableSuffix = process.platform === 'win32' ? '.exe' : '';
 
+export type DebugTransportMode = 'wchlink' | 'remote-gdb' | 'custom-server';
+
+export interface DebugConfigurationProfile {
+	id: string;
+	name: string;
+	mode: DebugTransportMode;
+	buildBeforeDebug?: boolean;
+	program?: string;
+	gdbPath?: string;
+	// WCH-Link mode
+	speed?: ProbeSpeed;
+	downloadBeforeDebug?: boolean;
+	resetOnAttach?: boolean;
+	connectUnderReset?: boolean;
+	// Remote GDB / Custom Server mode
+	host?: string;
+	port?: number;
+	serverExecutable?: string;
+	serverArgs?: string[];
+	serverReadyPattern?: string;
+	initCommands?: string[];
+}
+
+export function createDefaultDebugProfiles(legacy?: HardwareDebugSettings, isQemuBoard = false): {
+	activeProfileId: string;
+	profiles: DebugConfigurationProfile[];
+} {
+	const wchProfile: DebugConfigurationProfile = {
+		id: 'wchlink-default',
+		name: 'WCH-Link 硬件调试',
+		mode: 'wchlink',
+		speed: legacy?.speed ?? 'high',
+		downloadBeforeDebug: legacy?.downloadBeforeDebug !== false,
+		resetOnAttach: legacy?.resetOnAttach !== false,
+		connectUnderReset: legacy?.connectUnderReset === true
+	};
+	const qemuPortProfile: DebugConfigurationProfile = {
+		id: 'remote-gdb-1234',
+		name: '自定义端口 GDB (127.0.0.1:1234 / QEMU)',
+		mode: 'remote-gdb',
+		host: '127.0.0.1',
+		port: 1234,
+		buildBeforeDebug: true,
+		initCommands: []
+	};
+	const openocdPortProfile: DebugConfigurationProfile = {
+		id: 'remote-gdb-3333',
+		name: '自定义端口 GDB (127.0.0.1:3333 / OpenOCD)',
+		mode: 'remote-gdb',
+		host: '127.0.0.1',
+		port: 3333,
+		buildBeforeDebug: true,
+		initCommands: []
+	};
+	return {
+		activeProfileId: isQemuBoard ? qemuPortProfile.id : wchProfile.id,
+		profiles: [wchProfile, qemuPortProfile, openocdPortProfile]
+	};
+}
+
+export function resolveDebugSettings(raw: HardwareDebugSettings | undefined, isQemuBoard = false): {
+	activeProfileId: string;
+	profiles: DebugConfigurationProfile[];
+	active: DebugConfigurationProfile;
+} {
+	const defaults = createDefaultDebugProfiles(raw, isQemuBoard);
+	const profiles = Array.isArray(raw?.profiles) && raw.profiles.length > 0
+		? raw.profiles.map((p, index) => ({
+			...p,
+			id: (p.id || `profile-${index + 1}`).trim(),
+			name: (p.name || `Debug Profile ${index + 1}`).trim(),
+			mode: (p.mode === 'remote-gdb' || p.mode === 'custom-server' ? p.mode : 'wchlink') as DebugTransportMode
+		}))
+		: defaults.profiles;
+	const activeProfileId = raw?.activeProfileId && profiles.some(p => p.id === raw.activeProfileId)
+		? raw.activeProfileId
+		: (profiles.find(p => p.id === defaults.activeProfileId)?.id ?? profiles[0].id);
+	const active = profiles.find(p => p.id === activeProfileId) ?? profiles[0];
+	return { activeProfileId, profiles, active };
+}
+
 interface HardwareDebugSession {
 	adapter: vscode.DebugAdapterExecutable;
-	startServer: () => Promise<GdbServer>;
+	startServer?: () => Promise<GdbServer>;
+	remoteTarget?: string;
 	token: vscode.CancellationToken;
 	finish: () => void;
 	restarting: boolean;
@@ -38,6 +121,8 @@ export interface HardwareDebugSettings {
 	downloadBeforeDebug?: boolean;
 	resetOnAttach?: boolean;
 	connectUnderReset?: boolean;
+	activeProfileId?: string;
+	profiles?: DebugConfigurationProfile[];
 }
 
 interface GdbServer {
@@ -73,13 +158,18 @@ export class HardwareService {
 					throw new Error(vscode.l10n.t('A WCH-Link debug adapter is already active.'));
 				}
 				resources.session = session;
+				if (!resources.startServer) {
+					resources.restarting = false;
+					return resources.adapter;
+				}
+				const startServer = resources.startServer;
 				resources.pendingServer = (async () => {
 					if (previous) {
-						this.output.appendLine(vscode.l10n.t('Restarting the WCH-Link debug session.'));
+						this.output.appendLine(vscode.l10n.t('Restarting the debug server session.'));
 						await this.stopServer(previous);
 					}
 					if (resources.token.isCancellationRequested) { throw new vscode.CancellationError(); }
-					return resources.startServer();
+					return startServer();
 				})();
 				try {
 					const server = await resources.pendingServer;
@@ -103,15 +193,16 @@ export class HardwareService {
 			createDebugAdapterTracker: session => {
 				const resources = this.sessions.get(session.configuration.rvSession);
 				const server = resources?.server;
-				if (!resources || !server) { return; }
+				const target = server?.target ?? resources?.remoteTarget;
+				if (!resources || !target) { return; }
 				return {
 					onWillReceiveMessage: message => {
 						if (message.type !== 'request') { return; }
 						if (message.command === 'attach') {
 							// The workbench reuses the original attach configuration on Restart.
-							message.arguments.target = server.target;
+							message.arguments.target = server?.target ?? resources.remoteTarget;
 						} else if (message.command === 'disconnect' || message.command === 'terminate') {
-							server.disconnecting = true;
+							if (server) { server.disconnecting = true; }
 							if (resources.server === server) {
 								resources.restarting = message.arguments?.restart === true && !resources.token.isCancellationRequested;
 							}
@@ -178,11 +269,11 @@ export class HardwareService {
 		return !token.isCancellationRequested;
 	}
 
-	async gdbExecutable(core: string, project: vscode.Uri): Promise<string> {
+	async gdbExecutable(core: string, project: vscode.Uri, profileGdbPath?: string): Promise<string> {
 		const root = path.dirname(project.fsPath);
 		const { stdout } = await exec(core, ['discover', project.fsPath], { cwd: root, windowsHide: true });
 		const tools: { toolchainBin: string; prefix: string } = JSON.parse(stdout);
-		const override = vscode.workspace.getConfiguration('rvcode').get<string>('gdbPath');
+		const override = (profileGdbPath || '').trim() || vscode.workspace.getConfiguration('rvcode').get<string>('gdbPath');
 		const candidates = override ? [override] : ['gdb-py3', 'gdb'].map(binary => path.join(tools.toolchainBin, tools.prefix + binary + executableSuffix));
 		for (const gdb of candidates) {
 			try {
@@ -191,6 +282,186 @@ export class HardwareService {
 			} catch { /* try the other GDB variant */ }
 		}
 		throw new Error(vscode.l10n.t('Select a GDB with native DAP support (GDB 14 or newer), or configure rvcode.gdbPath.'));
+	}
+
+	private probeTcpPort(host: string, port: number, timeoutMs = 1500): Promise<boolean> {
+		return new Promise(resolve => {
+			const socket = net.createConnection({ host, port });
+			let settled = false;
+			const finish = (ok: boolean) => {
+				if (settled) { return; }
+				settled = true;
+				socket.destroy();
+				resolve(ok);
+			};
+			socket.setTimeout(timeoutMs);
+			socket.once('connect', () => finish(true));
+			socket.once('timeout', () => finish(false));
+			socket.once('error', () => finish(false));
+		});
+	}
+
+	private buildGdbArgs(initCommands?: string[]): string[] {
+		const args = ['--nx', '--quiet', '--interpreter=dap'];
+		for (const cmd of initCommands ?? []) {
+			const trimmed = cmd.trim();
+			if (trimmed) {
+				args.push('-ex', trimmed);
+			}
+		}
+		return args;
+	}
+
+	async debugRemote(
+		gdb: string,
+		program: string,
+		host: string,
+		port: number,
+		sessionName: string,
+		project: vscode.Uri,
+		token: vscode.CancellationToken,
+		initCommands?: string[]
+	): Promise<void> {
+		if (token.isCancellationRequested) { return; }
+		const cleanHost = (host || '127.0.0.1').trim();
+		const target = `${cleanHost}:${port}`;
+		this.output.show(true);
+		this.output.appendLine(`=== Remote GDB Debug (${sessionName}) -> ${target} ===`);
+		const reachable = await this.probeTcpPort(cleanHost, port, 2500);
+		if (!reachable) {
+			throw new Error(`无法连接到远程 GDB 端口 ${target}。请先启动对应的 GDB Server（如 QEMU -s -S、OpenOCD 或 J-Link GDB Server），再启动调试。`);
+		}
+		const cwd = path.dirname(project.fsPath);
+		const id = randomUUID();
+		let finish: () => void = () => {};
+		const finished = new Promise<void>(resolve => { finish = resolve; });
+		const resources: HardwareDebugSession = {
+			adapter: new vscode.DebugAdapterExecutable(gdb, this.buildGdbArgs(initCommands), { cwd }),
+			remoteTarget: target,
+			token,
+			finish,
+			restarting: false
+		};
+		this.sessions.set(id, resources);
+		const ended = vscode.debug.onDidTerminateDebugSession(session => {
+			if (session === resources.session && !resources.restarting) { finish(); }
+		});
+		const cancel = token.onCancellationRequested(() => {
+			if (!resources.session) { finish(); }
+			else { void vscode.debug.stopDebugging(resources.session).then(undefined, finish); }
+		});
+		try {
+			const started = await vscode.debug.startDebugging(vscode.workspace.getWorkspaceFolder(project), {
+				type: debugType, request: 'attach', name: sessionName || `Remote GDB (${target})`, program, target, rvSession: id
+			});
+			if (!started && !token.isCancellationRequested) {
+				throw new Error(`GDB 无法附加到远程端口 ${target}，请查看 RV-Code 输出。`);
+			}
+			if (started) { await finished; }
+		} catch (error) {
+			if (!token.isCancellationRequested) { throw error; }
+		} finally {
+			ended.dispose();
+			cancel.dispose();
+			this.sessions.delete(id);
+		}
+	}
+
+	async debugCustomServer(
+		serverExecutable: string,
+		serverArgs: string[],
+		host: string,
+		port: number,
+		readyPattern: string | undefined,
+		gdb: string,
+		program: string,
+		sessionName: string,
+		project: vscode.Uri,
+		token: vscode.CancellationToken,
+		initCommands?: string[]
+	): Promise<void> {
+		if (token.isCancellationRequested) { return; }
+		const cleanHost = (host || '127.0.0.1').trim();
+		const target = `${cleanHost}:${port}`;
+		const cwd = path.dirname(project.fsPath);
+		this.output.show(true);
+		this.output.appendLine(`=== Custom GDB Server (${sessionName}) -> ${target} ===`);
+		const id = randomUUID();
+		let finish: () => void = () => {};
+		const finished = new Promise<void>(resolve => { finish = resolve; });
+		const startCustomServer = async (): Promise<GdbServer> => {
+			let readyResolve: (ok: boolean) => void = () => {};
+			const readyByPattern = readyPattern ? new Promise<boolean>(resolve => { readyResolve = resolve; }) : undefined;
+			let regex: RegExp | undefined;
+			if (readyPattern) {
+				try { regex = new RegExp(readyPattern); } catch { regex = undefined; }
+			}
+			const { child, completed } = this.start(serverExecutable, serverArgs, cwd, line => {
+				if (regex && regex.test(line)) { readyResolve(true); }
+			});
+			const cancelSub = token.onCancellationRequested(() => child.kill());
+			let exited = false;
+			void completed.then(() => { exited = true; readyResolve(false); });
+			try {
+				const deadline = Date.now() + 20_000;
+				let ready = false;
+				while (Date.now() < deadline && !exited && !token.isCancellationRequested) {
+					if (readyByPattern) {
+						const hit = await Promise.race([readyByPattern, new Promise<boolean>(r => setTimeout(() => r(false), 250))]);
+						if (hit) { ready = true; break; }
+					}
+					if (await this.probeTcpPort(cleanHost, port, 400)) {
+						ready = true;
+						break;
+					}
+					await new Promise(r => setTimeout(r, 200));
+				}
+				if (token.isCancellationRequested) { throw new vscode.CancellationError(); }
+				if (!ready) {
+					throw new Error(`外部 GDB Server 启动后未在 ${target} 监听，请检查服务器路径与参数。`);
+				}
+				return { child, completed, target, disconnecting: false };
+			} catch (error) {
+				child.kill();
+				await completed.catch(() => undefined);
+				throw error;
+			} finally {
+				cancelSub.dispose();
+			}
+		};
+
+		const resources: HardwareDebugSession = {
+			adapter: new vscode.DebugAdapterExecutable(gdb, this.buildGdbArgs(initCommands), { cwd }),
+			startServer: startCustomServer,
+			token,
+			finish,
+			restarting: false
+		};
+		this.sessions.set(id, resources);
+		const ended = vscode.debug.onDidTerminateDebugSession(session => {
+			if (session === resources.session && !resources.restarting) { finish(); }
+		});
+		const cancel = token.onCancellationRequested(() => {
+			if (resources.restarting || !resources.session) { finish(); }
+			else { void vscode.debug.stopDebugging(resources.session).then(undefined, finish); }
+		});
+		try {
+			const started = await vscode.debug.startDebugging(vscode.workspace.getWorkspaceFolder(project), {
+				type: debugType, request: 'attach', name: sessionName || `Custom Server (${target})`, program, rvSession: id
+			});
+			if (!started && !token.isCancellationRequested) {
+				throw new Error(`GDB 无法附加到外部 GDB Server (${target})，请查看 RV-Code 输出。`);
+			}
+			if (started) { await finished; }
+		} catch (error) {
+			if (!token.isCancellationRequested) { throw error; }
+		} finally {
+			ended.dispose();
+			cancel.dispose();
+			this.sessions.delete(id);
+			await resources.pendingServer?.catch(() => undefined);
+			if (resources.server) { await this.stopServer(resources.server); }
+		}
 	}
 
 	async selectDebugProbe(server: string, cwd: string): Promise<string> {

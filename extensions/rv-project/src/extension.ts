@@ -11,7 +11,8 @@ import { randomBytes } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import { stripVTControlCharacters } from 'node:util';
 import { CppLanguageService } from './languageService';
-import { DownloadSettings, HardwareDebugSettings, HardwareService, ProbeSpeed } from './hardwareService';
+import { DownloadSettings, HardwareDebugSettings, HardwareService, ProbeSpeed, resolveDebugSettings } from './hardwareService';
+import { DebugConfigView } from './debugConfigView';
 import { SerialView } from './serialView';
 import { DisassemblyView } from './disassemblyView';
 import { findSdiHeader, toggleSdi } from './sdiPrint';
@@ -156,7 +157,7 @@ interface ToolchainCandidate {
 }
 
 interface EditorMessage {
-	type: 'save' | 'build' | 'analyze' | 'toolchain' | 'browseStartup' | 'browseLinker' | 'json' | 'resetDefaults';
+	type: 'save' | 'build' | 'analyze' | 'toolchain' | 'browseStartup' | 'browseLinker' | 'json' | 'resetDefaults' | 'openDebugConfig';
 	values: Record<string, string>;
 }
 
@@ -1059,17 +1060,31 @@ function buildMounRiverPropertiesHtml(
 			<div class="mrs-category-page" id="cat-debug">
 				<div class="mrs-page-pad">
 					<div class="mrs-section-head">
-						<h3>WCH-Link 调试设置</h3>
-						<p>配置硬件调试器通信速率、启动前自动烧录及复位连接方式。</p>
+						<h3>调试设置与多重调试配置</h3>
+						<p>支持管理多个调试方案（WCH-Link 硬件调试、自定义端口远程 GDB / QEMU / OpenOCD、外部 GDB Server），可在独立调试配置窗口中增删改与切换。</p>
 					</div>
 					<div class="mrs-card">
+						${(() => {
+							const isQemu = Boolean(findMcuEntry(project.target.board)?.isQemuVirt);
+							const resolved = resolveDebugSettings(project.debug, isQemu);
+							return `<div class="mrs-field-group">
+								<label class="mrs-field-label" for="debug_activeProfileId">当前活动调试配置 (${resolved.profiles.length} 个配置)</label>
+								<div class="mrs-inline-input">
+									${renderSelect('debug_activeProfileId', resolved.profiles.map(p => ({
+										value: p.id,
+										label: p.mode === 'wchlink' ? `[WCH-Link] ${p.name}` : `[${p.host || '127.0.0.1'}:${p.port || 1234}] ${p.name}`
+									})), resolved.activeProfileId)}
+									<button type="button" class="mrs-btn mrs-btn-primary" data-action="openDebugConfig">打开调试配置独立窗口…</button>
+								</div>
+							</div>`;
+						})()}
 						<div class="mrs-field-group">
-							<label class="mrs-field-label" for="debug_speed">WCH-Link 调试速度</label>
+							<label class="mrs-field-label" for="debug_speed">WCH-Link 默认调试速度</label>
 							${renderSelect('debug_speed', speeds, probeSpeed(project.debug?.speed))}
 						</div>
-						${renderCheck('debug_download', '启动调试前编译并下载固件', project.debug?.downloadBeforeDebug !== false)}
-						${renderCheck('debug_reset', '连接后复位并在复位入口暂停', project.debug?.resetOnAttach !== false)}
-						${renderCheck('debug_underReset', '保持 NRST 低电平时连接（需接复位线）', project.debug?.connectUnderReset === true)}
+						${renderCheck('debug_download', 'WCH-Link 启动调试前编译并下载固件', project.debug?.downloadBeforeDebug !== false)}
+						${renderCheck('debug_reset', 'WCH-Link 连接后复位并在复位入口暂停', project.debug?.resetOnAttach !== false)}
+						${renderCheck('debug_underReset', 'WCH-Link 保持 NRST 低电平时连接（需接复位线）', project.debug?.connectUnderReset === true)}
 					</div>
 				</div>
 			</div>
@@ -1178,6 +1193,11 @@ export function activate(context: vscode.ExtensionContext): void {
 	propertiesItem.name = isZhLanguage() ? 'RV-Code 工程属性' : 'RV-Code Project Properties';
 	propertiesItem.command = 'rvProject.configure';
 
+	const debugConfigItem = vscode.window.createStatusBarItem('rvcode.debugConfig', vscode.StatusBarAlignment.Left, 119);
+	context.subscriptions.push(debugConfigItem);
+	debugConfigItem.name = isZhLanguage() ? 'RV-Code 调试配置' : 'RV-Code Debug Configurations';
+	debugConfigItem.command = 'rvProject.debugConfig';
+
 	const memoryItem = vscode.window.createStatusBarItem('rvcode.memory', vscode.StatusBarAlignment.Left, 113);
 	context.subscriptions.push(memoryItem);
 	memoryItem.name = vscode.l10n.t('RV-Code Firmware Memory');
@@ -1267,7 +1287,7 @@ export function activate(context: vscode.ExtensionContext): void {
 			void vscode.commands.executeCommand('setContext', 'rvcode.projectToolbarState', state);
 		}
 		if (!project) {
-			projectItem.hide(); mcuItem.hide(); toolchainItem.hide(); propertiesItem.hide(); memoryItem.hide(); sdiItem.hide();
+			projectItem.hide(); mcuItem.hide(); toolchainItem.hide(); propertiesItem.hide(); debugConfigItem.hide(); memoryItem.hide(); sdiItem.hide();
 			return;
 		}
 		projectItem.text = `$(circuit-board) ${path.basename(project.fsPath, '.rvprj')}`;
@@ -1316,6 +1336,14 @@ export function activate(context: vscode.ExtensionContext): void {
 			const root = path.dirname(project.fsPath);
 			const board = configuration.target.board.toUpperCase();
 			const boardMcu = findMcuEntry(board);
+			const resolvedDebug = resolveDebugSettings(configuration.debug, Boolean(boardMcu?.isQemuVirt));
+			const activeDbg = resolvedDebug.active;
+			const dbgTag = activeDbg.mode === 'wchlink' ? activeDbg.name : `${activeDbg.name}`;
+			debugConfigItem.text = `$(debug-configure) ${dbgTag}`;
+			debugConfigItem.tooltip = isZhLanguage()
+				? `当前调试配置：${activeDbg.name}（点击打开独立调试配置窗口管理多重配置）`
+				: `Active debug profile: ${activeDbg.name} (click to manage multiple debug configurations)`;
+			debugConfigItem.show();
 			const wchSupported = Boolean(boardMcu?.wlinkChip && boardMcu.sdiSupported !== false);
 			const sdiHeader = wchSupported ? await findSdiHeader(root, configuration.files, false).catch(() => undefined) : undefined;
 			if (update !== statusUpdate) { return; }
@@ -1481,7 +1509,7 @@ export function activate(context: vscode.ExtensionContext): void {
 	};
 
 	let hardwareBusy = false;
-	const runHardware = async (mode: 'flash' | 'debug' | 'toggleSdi', uri?: vscode.Uri) => {
+	const runHardware = async (mode: 'flash' | 'debug' | 'toggleSdi', uri?: vscode.Uri, explicitProfileId?: string) => {
 		const project = await selectProject(uri);
 		if (!project) { return; }
 		if (hardwareBusy || running(project) || vscode.debug.activeDebugSession?.type === 'rvcode-hardware') { throw new Error(vscode.l10n.t('An RV-Code operation is already running. Stop it before accessing the probe.')); }
@@ -1495,9 +1523,80 @@ export function activate(context: vscode.ExtensionContext): void {
 			const projectJson = Buffer.from(await vscode.workspace.fs.readFile(project));
 			const config: ProjectConfiguration = JSON.parse(projectJson.toString('utf8'));
 			const board = config.target.board.toUpperCase();
-			const chip = findMcuEntry(board)?.wlinkChip;
-			if (!chip) { throw new Error(vscode.l10n.t('WCH-Link hardware operations do not support the configured target: {0}.', board)); }
+			const mcuEntry = findMcuEntry(board);
 			const root = path.dirname(project.fsPath);
+			const build = path.resolve(root, config.build.directory);
+
+			if (mode === 'debug') {
+				const resolvedDebug = resolveDebugSettings(config.debug, Boolean(mcuEntry?.isQemuVirt));
+				const profile = (explicitProfileId ? resolvedDebug.profiles.find(p => p.id === explicitProfileId) : undefined) ?? resolvedDebug.active;
+				const program = profile.program?.trim()
+					? (path.isAbsolute(profile.program) ? profile.program : path.resolve(root, profile.program))
+					: path.join(build, 'Firmware.elf');
+
+				if (profile.mode === 'remote-gdb' || profile.mode === 'custom-server') {
+					const gdb = await hardware.gdbExecutable(getCore(), project, profile.gdbPath);
+					const shouldBuild = profile.buildBeforeDebug !== false;
+					if (cancellation.token.isCancellationRequested || (shouldBuild && await execute('build', project, cancellation) !== 0)) { return; }
+					if (!fs.existsSync(program)) {
+						throw new Error(isZhLanguage() ? `未找到调试目标 ELF 文件：${program}，请先编译工程。` : `ELF program not found: ${program}. Build the project first.`);
+					}
+					const host = (profile.host || '127.0.0.1').trim();
+					const port = Number(profile.port) || 1234;
+					if (profile.mode === 'remote-gdb') {
+						await hardware.debugRemote(gdb, program, host, port, profile.name, project, cancellation.token, profile.initCommands);
+						return;
+					}
+					const serverExe = (profile.serverExecutable || '').trim();
+					if (!serverExe) {
+						throw new Error(isZhLanguage() ? '外部 GDB Server 路径为空，请在调试配置独立窗口中设置可执行文件路径。' : 'External GDB Server executable is empty. Configure it in Debug Configurations.');
+					}
+					const expand = (arg: string) => arg
+						.replaceAll('${program}', program)
+						.replaceAll('${buildDir}', build)
+						.replaceAll('${projectRoot}', root)
+						.replaceAll('${host}', host)
+						.replaceAll('${port}', String(port));
+					const serverArgs = (profile.serverArgs ?? []).map(expand);
+					await hardware.debugCustomServer(serverExe, serverArgs, host, port, profile.serverReadyPattern, gdb, program, profile.name, project, cancellation.token, profile.initCommands);
+					return;
+				}
+
+				// WCH-Link profile
+				const chip = mcuEntry?.wlinkChip;
+				if (!chip) { throw new Error(vscode.l10n.t('WCH-Link hardware operations do not support the configured target: {0}.', board)); }
+				const download = profile.downloadBeforeDebug !== false;
+				const wlink = download ? await hardware.tool('wlink') : undefined;
+				const server = await hardware.tool('ch32rv');
+				const gdb = await hardware.gdbExecutable(getCore(), project, profile.gdbPath);
+				if (cancellation.token.isCancellationRequested || (download && await execute('build', project, cancellation) !== 0)) { return; }
+				if (!projectJson.equals(Buffer.from(await vscode.workspace.fs.readFile(project)))) {
+					throw new Error(vscode.l10n.t('Project settings changed during the build. Run the hardware command again.'));
+				}
+				if (wlink) {
+					const size: FirmwareSizeReport = JSON.parse(Buffer.from(await vscode.workspace.fs.readFile(vscode.Uri.file(path.join(build, 'Firmware.size.json')))).toString('utf8'));
+					if (size.ramImage) { throw new Error(vscode.l10n.t('The firmware is linked to RAM and cannot be programmed into Flash.')); }
+				} else {
+					const built: ProjectConfiguration | undefined = await fs.promises.readFile(path.join(build, 'rv-project.success.json'), 'utf8').then(JSON.parse).catch(() => undefined);
+					if (!built || built.target.board !== config.target.board || built.target.arch !== config.target.arch || built.target.abi !== config.target.abi
+						|| built.build.type !== config.build.type || !fs.existsSync(program)) {
+						throw new Error(vscode.l10n.t('Build the configured target before attaching without downloading.'));
+					}
+					output.show(true);
+				}
+				const probe = await hardware.selectDebugProbe(server, root);
+				if (wlink && !await hardware.flash(wlink, path.join(build, 'Firmware.hex'), chip, root, true, cancellation.token, config.download, false)) { return; }
+				await hardware.debug(server, probe, gdb, program, board, project, cancellation.token, {
+					speed: profile.speed ?? config.debug?.speed,
+					downloadBeforeDebug: profile.downloadBeforeDebug,
+					resetOnAttach: profile.resetOnAttach,
+					connectUnderReset: profile.connectUnderReset
+				});
+				return;
+			}
+
+			const chip = mcuEntry?.wlinkChip;
+			if (!chip) { throw new Error(vscode.l10n.t('WCH-Link hardware operations do not support the configured target: {0}.', board)); }
 			if (mode === 'toggleSdi') {
 				const wlink = await hardware.tool('wlink');
 				const header = await findSdiHeader(root, config.files, true);
@@ -1511,31 +1610,15 @@ export function activate(context: vscode.ExtensionContext): void {
 					: vscode.l10n.t('SDI printing disabled in the project and on WCH-Link. Download the firmware to apply the change.'));
 				return;
 			}
-			const download = mode === 'flash' || config.debug?.downloadBeforeDebug !== false;
-			const wlink = download ? await hardware.tool('wlink') : undefined;
-			const server = mode === 'debug' ? await hardware.tool('ch32rv') : undefined;
-			const gdb = server ? await hardware.gdbExecutable(getCore(), project) : undefined;
-			if (cancellation.token.isCancellationRequested || (download && await execute('build', project, cancellation) !== 0)) { return; }
+			const wlink = await hardware.tool('wlink');
+			if (cancellation.token.isCancellationRequested || await execute('build', project, cancellation) !== 0) { return; }
 			if (!projectJson.equals(Buffer.from(await vscode.workspace.fs.readFile(project)))) {
 				throw new Error(vscode.l10n.t('Project settings changed during the build. Run the hardware command again.'));
 			}
-			const build = path.resolve(root, config.build.directory);
-			const program = path.join(build, 'Firmware.elf');
-			if (wlink) {
-				const size: FirmwareSizeReport = JSON.parse(Buffer.from(await vscode.workspace.fs.readFile(vscode.Uri.file(path.join(build, 'Firmware.size.json')))).toString('utf8'));
-				if (size.ramImage) { throw new Error(vscode.l10n.t('The firmware is linked to RAM and cannot be programmed into Flash.')); }
-			} else {
-				const built: ProjectConfiguration | undefined = await fs.promises.readFile(path.join(build, 'rv-project.success.json'), 'utf8').then(JSON.parse).catch(() => undefined);
-				if (!built || built.target.board !== config.target.board || built.target.arch !== config.target.arch || built.target.abi !== config.target.abi
-					|| built.build.type !== config.build.type || !fs.existsSync(program)) {
-					throw new Error(vscode.l10n.t('Build the configured target before attaching without downloading.'));
-				}
-				output.show(true);
-			}
-			const probe = server ? await hardware.selectDebugProbe(server, root) : undefined;
-			const enableSdi = mode === 'flash' && config.download?.runAfterFlash !== false && (await findSdiHeader(root, config.files))?.enabled === true;
-			if (wlink && !await hardware.flash(wlink, path.join(build, 'Firmware.hex'), chip, root, mode === 'debug', cancellation.token, config.download, enableSdi)) { return; }
-			if (server && probe && gdb) { await hardware.debug(server, probe, gdb, program, board, project, cancellation.token, config.debug); }
+			const size: FirmwareSizeReport = JSON.parse(Buffer.from(await vscode.workspace.fs.readFile(vscode.Uri.file(path.join(build, 'Firmware.size.json')))).toString('utf8'));
+			if (size.ramImage) { throw new Error(vscode.l10n.t('The firmware is linked to RAM and cannot be programmed into Flash.')); }
+			const enableSdi = config.download?.runAfterFlash !== false && (await findSdiHeader(root, config.files))?.enabled === true;
+			await hardware.flash(wlink, path.join(build, 'Firmware.hex'), chip, root, false, cancellation.token, config.download, enableSdi);
 		} finally {
 			hardwareBusy = false;
 			operations.delete(key);
@@ -2033,6 +2116,19 @@ export function activate(context: vscode.ExtensionContext): void {
 		await vscode.commands.executeCommand('workbench.action.reloadWindow');
 	})));
 
+	// Standalone Debug Configurations Window (multiple profiles: WCH-Link, custom remote GDB port, custom server)
+	const debugConfigView = new DebugConfigView(
+		context.extensionUri,
+		isZhLanguage,
+		async () => { await updateStatus(); },
+		async (projUri, profileId) => { await runHardware('debug', projUri, profileId); }
+	);
+	context.subscriptions.push(debugConfigView);
+	context.subscriptions.push(vscode.commands.registerCommand('rvProject.debugConfig', (uri?: vscode.Uri) => guard(async () => {
+		const project = await selectProject(uri);
+		if (project) { await debugConfigView.open(project); }
+	})()));
+
 	// Standalone Project Properties Window Manager
 	const propertiesPanels = new Map<string, vscode.WebviewPanel>();
 	const openProjectPropertiesWindow = async (projectUri: vscode.Uri, initialCategory?: string): Promise<void> => {
@@ -2064,6 +2160,10 @@ export function activate(context: vscode.ExtensionContext): void {
 		};
 
 		const messages = panel.webview.onDidReceiveMessage((message: EditorMessage) => guard(async () => {
+			if (message.type === 'openDebugConfig') {
+				await debugConfigView.open(projectUri);
+				return;
+			}
 			const raw = await fs.promises.readFile(projectUri.fsPath, 'utf8');
 			const project: ProjectConfiguration = JSON.parse(raw);
 
@@ -2106,9 +2206,25 @@ export function activate(context: vscode.ExtensionContext): void {
 				project.download = { speed: probeSpeed(values.download_speed), erase: bool('download_erase'), runAfterFlash: bool('download_run') };
 			}
 			if ('debug_speed' in values) {
+				const prevProfiles = project.debug?.profiles;
+				const nextSpeed = probeSpeed(values.debug_speed);
+				const nextDownload = bool('debug_download');
+				const nextReset = bool('debug_reset');
+				const nextUnderReset = bool('debug_underReset');
+				const nextActiveId = values.debug_activeProfileId || project.debug?.activeProfileId;
+				const updatedProfiles = Array.isArray(prevProfiles)
+					? prevProfiles.map(p => p.mode === 'wchlink' && (p.id === nextActiveId || p.id === 'wchlink-default')
+						? { ...p, speed: nextSpeed, downloadBeforeDebug: nextDownload, resetOnAttach: nextReset, connectUnderReset: nextUnderReset }
+						: p)
+					: undefined;
 				project.debug = {
-					speed: probeSpeed(values.debug_speed), downloadBeforeDebug: bool('debug_download'),
-					resetOnAttach: bool('debug_reset'), connectUnderReset: bool('debug_underReset')
+					...project.debug,
+					speed: nextSpeed,
+					downloadBeforeDebug: nextDownload,
+					resetOnAttach: nextReset,
+					connectUnderReset: nextUnderReset,
+					...(nextActiveId ? { activeProfileId: nextActiveId } : {}),
+					...(updatedProfiles ? { profiles: updatedProfiles } : {})
 				};
 			}
 
@@ -2328,6 +2444,7 @@ export function activate(context: vscode.ExtensionContext): void {
 		</div>
 		<div class="actions">
 			<button type="button" class="primary" id="openProps">${escapeHtml(zh ? '打开工程属性（独立窗口）' : 'Open Project Properties (Standalone Window)')}</button>
+			<button type="button" id="openDebugCfg">${escapeHtml(zh ? '调试配置（独立窗口）' : 'Debug Configurations (Standalone Window)')}</button>
 			<button type="button" id="buildBtn">${escapeHtml(zh ? '编译固件' : 'Build Firmware')}</button>
 			<button type="button" id="cleanBtn">${escapeHtml(zh ? '清理构建' : 'Clean Build')}</button>
 		</div>
@@ -2335,6 +2452,7 @@ export function activate(context: vscode.ExtensionContext): void {
 	<script nonce="${nonce}">
 		const vscode = acquireVsCodeApi();
 		document.getElementById('openProps').addEventListener('click', () => vscode.postMessage({ type: 'configure' }));
+		document.getElementById('openDebugCfg').addEventListener('click', () => vscode.postMessage({ type: 'debugConfig' }));
 		document.getElementById('buildBtn').addEventListener('click', () => vscode.postMessage({ type: 'build' }));
 		document.getElementById('cleanBtn').addEventListener('click', () => vscode.postMessage({ type: 'clean' }));
 	</script>
@@ -2343,6 +2461,7 @@ export function activate(context: vscode.ExtensionContext): void {
 			};
 			const messages = panel.webview.onDidReceiveMessage((msg: { type?: string }) => guard(async () => {
 				if (msg.type === 'configure') { await openProjectPropertiesWindow(document.uri); }
+				else if (msg.type === 'debugConfig') { await debugConfigView.open(document.uri); }
 				else if (msg.type === 'build') { await execute('build', document.uri); }
 				else if (msg.type === 'clean') { await execute('clean', document.uri); }
 			})());

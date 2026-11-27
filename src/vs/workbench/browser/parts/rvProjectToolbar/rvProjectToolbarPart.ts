@@ -38,6 +38,7 @@ const toolbarActions = [
 	{ id: 'memory', group: '3_build', when: idle },
 	{ id: 'flash', group: '4_hardware', when: idle },
 	{ id: 'debug', group: '4_hardware', when: idle },
+	{ id: 'debugConfig', group: '4_hardware', when: idle },
 	{ id: 'stop', group: '4_hardware', when: running }
 ];
 
