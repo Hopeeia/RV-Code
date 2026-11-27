@@ -2441,7 +2441,13 @@ SECTIONS
 	.text :
 	{
 		*(.text .text.*)
+		. = ALIGN(4);
+	} >RAM
+
+	.rodata :
+	{
 		*(.rodata .rodata.*)
+		*(.srodata .srodata.*)
 		. = ALIGN(4);
 	} >RAM
 
@@ -2560,7 +2566,13 @@ SECTIONS
 	.text :
 	{
 		*(.text .text.*)
+		. = ALIGN(4);
+	} >FLASH AT>FLASH
+
+	.rodata :
+	{
 		*(.rodata .rodata.*)
+		*(.srodata .srodata.*)
 		. = ALIGN(4);
 	} >FLASH AT>FLASH
 

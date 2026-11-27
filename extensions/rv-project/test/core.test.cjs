@@ -204,6 +204,29 @@ test('builds a generated QEMU virt RV32 project as a RAM image (ORIGIN 0x8000000
 		assert.equal(sizeJson.ramImage, true);
 		assert.equal(sizeJson.flashCapacityBytes, 0);
 		assert.equal(sizeJson.ramCapacityBytes, 128 * 1024 * 1024);
+
+		// Verify static ELF objdump disassembly parser produces exact instructions, symbols, mixed C source, and zero unimp rows
+		const Module = require('node:module');
+		const origLoad = Module._load;
+		Module._load = function (req, parent, isMain) {
+			if (req === 'vscode') { return {}; }
+			return origLoad.apply(this, arguments);
+		};
+		try {
+			const { parseObjdumpOutput } = require('../out/disassemblyView.js');
+			const objdumpExe = path.join(base.toolchain.root, 'bin', process.platform === 'win32' ? 'riscv-none-elf-objdump.exe' : 'riscv-none-elf-objdump');
+			const dump = spawnSync(objdumpExe, ['-d', '-l', path.join(qemuDir, 'Build/Debug/Firmware.elf')], { encoding: 'utf8', timeout: 15000 });
+			assert.equal(dump.status, 0, dump.stderr);
+			const rows = parseObjdumpOutput(dump.stdout, (file, line) => {
+				try { return fs.readFileSync(file, 'utf8').split(/\r?\n/)[line - 1]; } catch { return undefined; }
+			});
+			assert.ok(rows.length > 20, 'should parse instructions from QEMU virt ELF');
+			assert.equal(rows.some(r => /^unimp$/i.test(r.mnemonic)), false, 'static ELF .text disassembly must not contain .bss unimp zeros');
+			assert.equal(rows.some(r => r.symbol === '_start' && r.normalizedAddress === '0x80000000'), true, 'should locate _start at 0x80000000');
+			assert.equal(rows.some(r => r.symbol === 'main' && r.source && r.source.file === 'main.c'), true, 'should attach mixed C source banners to main');
+		} finally {
+			Module._load = origLoad;
+		}
 	} finally {
 		fs.rmSync(qemuDir, { recursive: true, force: true });
 	}

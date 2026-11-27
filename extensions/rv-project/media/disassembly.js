@@ -143,12 +143,14 @@
 
 		const fragment = document.createDocumentFragment();
 
-		const loadUpBtn = document.createElement('button');
-		loadUpBtn.type = 'button';
-		loadUpBtn.className = 'asm-load-more';
-		loadUpBtn.textContent = '▲ 向上加载更多指令';
-		loadUpBtn.onclick = () => vscode.postMessage({ type: 'loadMore', direction: 'up' });
-		fragment.append(loadUpBtn);
+		if (data.hasMoreUp) {
+			const loadUpBtn = document.createElement('button');
+			loadUpBtn.type = 'button';
+			loadUpBtn.className = 'asm-load-more';
+			loadUpBtn.textContent = '▲ 向上加载更多指令';
+			loadUpBtn.onclick = () => vscode.postMessage({ type: 'loadMore', direction: 'up' });
+			fragment.append(loadUpBtn);
+		}
 
 		let lastSymbol = '';
 		for (const row of rows) {
@@ -213,12 +215,14 @@
 			fragment.append(item);
 		}
 
-		const loadDownBtn = document.createElement('button');
-		loadDownBtn.type = 'button';
-		loadDownBtn.className = 'asm-load-more';
-		loadDownBtn.textContent = '▼ 向下加载更多指令';
-		loadDownBtn.onclick = () => vscode.postMessage({ type: 'loadMore', direction: 'down' });
-		fragment.append(loadDownBtn);
+		if (data.hasMoreDown) {
+			const loadDownBtn = document.createElement('button');
+			loadDownBtn.type = 'button';
+			loadDownBtn.className = 'asm-load-more';
+			loadDownBtn.textContent = '▼ 向下加载更多指令';
+			loadDownBtn.onclick = () => vscode.postMessage({ type: 'loadMore', direction: 'down' });
+			fragment.append(loadDownBtn);
+		}
 
 		list.replaceChildren(fragment);
 		if (data.centerOnPc) {

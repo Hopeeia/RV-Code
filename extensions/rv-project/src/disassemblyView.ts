@@ -2,10 +2,14 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
+import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { promisify } from 'node:util';
 import * as vscode from 'vscode';
+
+const execFileAsync = promisify(execFile);
 
 interface DapInstruction {
 	address: string;
@@ -29,7 +33,7 @@ interface SourceBanner {
 	text: string;
 }
 
-interface DisassemblyRow {
+export interface DisassemblyRow {
 	address: string;
 	normalizedAddress: string;
 	bytes: string;
@@ -42,8 +46,10 @@ interface DisassemblyRow {
 	hasBreakpoint: boolean;
 }
 
-const WINDOW_BEFORE = 64;
-const WINDOW_COUNT = 320;
+const FULL_ELF_RENDER_THRESHOLD = 1600;
+const ELF_SLICE_BEFORE = 160;
+const ELF_SLICE_AFTER = 320;
+const DAP_FORWARD_COUNT = 200;
 const EDGE_MARGIN_TOP = 12;
 const EDGE_MARGIN_BOTTOM = 20;
 
@@ -72,6 +78,82 @@ function splitInstruction(raw: string): { mnemonic: string; operands: string } {
 	return { mnemonic: cleaned.slice(0, space), operands: cleaned.slice(space + 1).trim() };
 }
 
+/**
+ * Parses `riscv-*-objdump -d -l` output into Keil-style disassembly rows with exact
+ * section-aligned instructions, symbols, and DWARF source lines.
+ */
+export function parseObjdumpOutput(
+	stdout: string,
+	readSourceLine: (filePath: string, lineNumber: number) => string | undefined,
+	breakpoints: ReadonlySet<string> = new Set()
+): DisassemblyRow[] {
+	const rows: DisassemblyRow[] = [];
+	const lines = stdout.split(/\r?\n/);
+	let currentSymbol = '';
+	let pendingSource: { path: string; line: number } | undefined;
+	let lastAttachedSourceKey = '';
+
+	const symbolRe = /^[0-9a-fA-F]+\s+<([^>]+)>:\s*$/;
+	const sourceRe = /^((?:[A-Za-z]:)?[^:\r\n]+):(\d+)(?:\s+\(discriminator \d+\))?\s*$/;
+	const instRe = /^\s*([0-9a-fA-F]+):\s+([0-9a-fA-F]+(?:\s+[0-9a-fA-F]+)*)\s+(.+?)\s*$/;
+
+	for (const rawLine of lines) {
+		if (!rawLine || rawLine.startsWith('Disassembly of section ')) { continue; }
+		const symMatch = symbolRe.exec(rawLine);
+		if (symMatch) {
+			currentSymbol = symMatch[1];
+			continue;
+		}
+		const instMatch = instRe.exec(rawLine);
+		if (instMatch) {
+			const hexAddr = '0x' + instMatch[1];
+			const normalized = normalizeAddress(hexAddr);
+			const bytes = instMatch[2].trim();
+			const rawInst = instMatch[3].trim();
+			const { mnemonic, operands } = splitInstruction(rawInst);
+			let source: SourceBanner | undefined;
+			if (pendingSource) {
+				const key = `${pendingSource.path}:${pendingSource.line}`;
+				if (key !== lastAttachedSourceKey) {
+					lastAttachedSourceKey = key;
+					const text = readSourceLine(pendingSource.path, pendingSource.line);
+					if (text !== undefined) {
+						source = {
+							file: path.basename(pendingSource.path),
+							fullPath: pendingSource.path,
+							line: pendingSource.line,
+							text: text.trimEnd()
+						};
+					}
+				}
+				pendingSource = undefined;
+			}
+			rows.push({
+				address: formatAddress(hexAddr),
+				normalizedAddress: normalized,
+				bytes,
+				mnemonic,
+				operands,
+				symbol: currentSymbol || undefined,
+				source,
+				isCurrentPc: false,
+				isFramePc: false,
+				hasBreakpoint: breakpoints.has(normalized)
+			});
+			continue;
+		}
+		const srcMatch = sourceRe.exec(rawLine);
+		if (srcMatch) {
+			const filePath = srcMatch[1].trim();
+			const lineNum = Number(srcMatch[2]);
+			if (filePath && Number.isInteger(lineNum) && lineNum > 0) {
+				pendingSource = { path: filePath, line: lineNum };
+			}
+		}
+	}
+	return rows;
+}
+
 export class DisassemblyView implements vscode.Disposable {
 	private panel: vscode.WebviewPanel | undefined;
 	private readonly disposables: vscode.Disposable[] = [];
@@ -86,6 +168,16 @@ export class DisassemblyView implements vscode.Disposable {
 	private refreshSeq = 0;
 	private stopEpoch = 0;
 	private lastRefreshedKey = '';
+
+	/** Full ELF disassembly cache (loaded once per debug session via objdump, Keil-style). */
+	private elfRows: DisassemblyRow[] = [];
+	private readonly elfAddrIndex = new Map<string, number>();
+	private elfLoadedForSessionId = '';
+	private elfSliceStart = 0;
+	private elfSliceEnd = 0;
+	private usingElfSource = false;
+
+	/** Currently rendered rows in webview (either full ELF, a slice of ELF, or DAP fallback). */
 	private rows: DisassemblyRow[] = [];
 	private readonly addrIndex = new Map<string, number>();
 	private readonly breakpoints = new Set<string>();
@@ -106,6 +198,12 @@ export class DisassemblyView implements vscode.Disposable {
 				this.running = true;
 				this.stopEpoch++;
 				this.lastRefreshedKey = '';
+				this.elfRows = [];
+				this.elfAddrIndex.clear();
+				this.elfLoadedForSessionId = '';
+				this.elfSliceStart = 0;
+				this.elfSliceEnd = 0;
+				this.usingElfSource = false;
 				this.rows = [];
 				this.addrIndex.clear();
 				this.breakpoints.clear();
@@ -114,6 +212,8 @@ export class DisassemblyView implements vscode.Disposable {
 				this.statusText = '正在连接调试目标…';
 				this.open(true);
 				this.postFullRows(false);
+				// Preload full static ELF disassembly in background (Keil-style)
+				void this.ensureElfLoaded(session, false);
 			}),
 			vscode.debug.onDidTerminateDebugSession(session => {
 				if (session !== this.activeSession) { return; }
@@ -131,10 +231,8 @@ export class DisassemblyView implements vscode.Disposable {
 				this.activeSession = item.session;
 				this.activeThreadId = item.threadId;
 				const frameId = 'frameId' in item ? item.frameId : undefined;
-				// Deduplicate: if onDebugStopped already refreshed this exact stop & frame, skip redundant DAP RPC.
 				const dedupKey = `${item.session.id}:${this.stopEpoch}:${item.threadId}:${frameId ?? ''}`;
 				if (dedupKey === this.lastRefreshedKey) { return; }
-				// When frameId matches the top frame we just rendered on stop, also skip redundant refresh.
 				if (frameId !== undefined && frameId === this.activeFrameId && `${item.session.id}:${this.stopEpoch}:${item.threadId}:` === this.lastRefreshedKey) {
 					this.lastRefreshedKey = dedupKey;
 					return;
@@ -147,7 +245,7 @@ export class DisassemblyView implements vscode.Disposable {
 	open(preserveFocus = false): void {
 		if (this.panel) {
 			this.panel.reveal(vscode.ViewColumn.Beside, preserveFocus);
-			this.postFullRows(false);
+			this.postFullRows(true);
 			return;
 		}
 		const media = vscode.Uri.joinPath(this.extensionUri, 'media');
@@ -183,7 +281,7 @@ export class DisassemblyView implements vscode.Disposable {
 			<button type="button" id="stepOver" class="asm-btn" title="单步跳过一条汇编指令 (F10)" disabled>步过指令</button>
 			<button type="button" id="toggleMixed" class="asm-btn active" title="切换 Keil 风格 C 源码与汇编混合显示">混合源码</button>
 			<button type="button" id="focusPc" class="asm-btn" title="定位到当前 PC 所在指令" disabled>定位 PC</button>
-			<button type="button" id="refresh" class="asm-btn" title="强制重新从目标读取反汇编" disabled>刷新</button>
+			<button type="button" id="refresh" class="asm-btn" title="强制重新加载反汇编" disabled>刷新</button>
 		</div>
 	</header>
 	<div id="errorBanner" class="asm-error" hidden></div>
@@ -212,7 +310,7 @@ export class DisassemblyView implements vscode.Disposable {
 				this.panel = undefined;
 			}
 		});
-		this.postFullRows(false);
+		this.postFullRows(true);
 	}
 
 	onDebugStopped(session: vscode.DebugSession, threadId?: number): void {
@@ -231,8 +329,37 @@ export class DisassemblyView implements vscode.Disposable {
 		if (session !== this.activeSession) { return; }
 		this.running = true;
 		this.statusText = '目标运行中…';
-		// Keil-style: only update header status/buttons while running; NEVER rebuild or clear the instruction list!
 		this.postStatusOnly();
+	}
+
+	private async ensureElfLoaded(session: vscode.DebugSession, force: boolean): Promise<boolean> {
+		if (!force && this.elfLoadedForSessionId === session.id && this.elfRows.length > 0) {
+			return true;
+		}
+		const program = typeof session.configuration.program === 'string' ? session.configuration.program : '';
+		const objdump = typeof session.configuration.rvObjdump === 'string' ? session.configuration.rvObjdump : '';
+		if (!program || !objdump || !fs.existsSync(program) || !fs.existsSync(objdump)) {
+			return false;
+		}
+		try {
+			const { stdout } = await execFileAsync(objdump, ['-d', '-l', program], {
+				encoding: 'utf8',
+				windowsHide: true,
+				timeout: 15_000,
+				maxBuffer: 32 * 1024 * 1024
+			});
+			const parsed = parseObjdumpOutput(stdout, (file, line) => this.readSourceLine(file, line), this.breakpoints);
+			if (parsed.length === 0) { return false; }
+			this.elfRows = parsed;
+			this.elfAddrIndex.clear();
+			for (let i = 0; i < parsed.length; i++) {
+				this.elfAddrIndex.set(parsed[i].normalizedAddress, i);
+			}
+			this.elfLoadedForSessionId = session.id;
+			return true;
+		} catch {
+			return false;
+		}
 	}
 
 	private async handleWebviewMessage(message: {
@@ -245,7 +372,7 @@ export class DisassemblyView implements vscode.Disposable {
 		const session = this.activeSession;
 		switch (message.type) {
 			case 'ready':
-				this.postFullRows(false);
+				this.postFullRows(true);
 				break;
 			case 'refresh':
 				if (session) {
@@ -254,7 +381,7 @@ export class DisassemblyView implements vscode.Disposable {
 				break;
 			case 'toggleMixed':
 				this.mixedMode = !this.mixedMode;
-				this.postFullRows(false);
+				this.postFullRows(true);
 				break;
 			case 'stepIn':
 				if (session && this.activeThreadId !== undefined) {
@@ -304,7 +431,6 @@ export class DisassemblyView implements vscode.Disposable {
 			});
 			this.lastError = '';
 		} catch (error) {
-			// Rollback if GDB rejects the instruction breakpoint
 			if (existed) { this.breakpoints.add(norm); }
 			else { this.breakpoints.delete(norm); }
 			this.lastError = error instanceof Error ? error.message : String(error);
@@ -316,22 +442,34 @@ export class DisassemblyView implements vscode.Disposable {
 	}
 
 	private async loadAdjacent(session: vscode.DebugSession, direction: 'up' | 'down'): Promise<void> {
+		if (this.usingElfSource && this.elfRows.length > 0) {
+			if (direction === 'up') {
+				if (this.elfSliceStart <= 0) { return; }
+				this.elfSliceStart = Math.max(0, this.elfSliceStart - 160);
+			} else {
+				if (this.elfSliceEnd >= this.elfRows.length) { return; }
+				this.elfSliceEnd = Math.min(this.elfRows.length, this.elfSliceEnd + 160);
+			}
+			this.rows = this.elfRows.slice(this.elfSliceStart, this.elfSliceEnd);
+			this.rebuildIndex();
+			this.syncPcFlags();
+			this.postFullRows(false);
+			return;
+		}
+		// DAP fallback: NEVER pass negative instructionOffset (GDB 16 DAP slices from the end on negative offsets!).
+		if (direction === 'up') {
+			return;
+		}
 		const seq = ++this.refreshSeq;
 		try {
-			const anchor = direction === 'up' ? this.rows[0].normalizedAddress : this.rows[this.rows.length - 1].normalizedAddress;
-			const offset = direction === 'up' ? -128 : 1;
-			const count = 128;
-			const extra = await this.fetchInstructions(session, anchor, offset, count);
+			const lastAddr = this.rows[this.rows.length - 1].normalizedAddress;
+			const extra = await this.fetchInstructionsForward(session, lastAddr, 128);
 			if (seq !== this.refreshSeq || !extra.length) { return; }
-			const extraRows = this.buildRows(extra);
+			const extraRows = this.buildRowsFromDap(extra);
 			const existingSet = new Set(this.rows.map(r => r.normalizedAddress));
 			const uniqueExtra = extraRows.filter(r => !existingSet.has(r.normalizedAddress));
 			if (!uniqueExtra.length) { return; }
-			if (direction === 'up') {
-				this.rows = [...uniqueExtra, ...this.rows];
-			} else {
-				this.rows = [...this.rows, ...uniqueExtra];
-			}
+			this.rows = [...this.rows, ...uniqueExtra];
 			this.rebuildIndex();
 			this.syncPcFlags();
 			this.postFullRows(false);
@@ -385,26 +523,50 @@ export class DisassemblyView implements vscode.Disposable {
 			this.lastError = '';
 			this.statusText = '已暂停';
 
-			// Keil-style cache check: if targetPc is already inside our cached disassembly block
-			// with comfortable top/bottom margin, DO NOT re-disassemble and DO NOT rebuild DOM!
-			const cachedIdx = this.addrIndex.get(this.framePc);
-			const cacheHit = !forceReload
-				&& cachedIdx !== undefined
+			// Fast path: if PC is already rendered inside the current view with safe margin (or full ELF is rendered),
+			// do ZERO RPC disassemble and ZERO DOM rebuild — just glide the ▶ arrow!
+			const renderedIdx = this.addrIndex.get(this.framePc);
+			const isFullElfRendered = this.usingElfSource && this.elfSliceStart === 0 && this.elfSliceEnd === this.elfRows.length;
+			const inRenderedSafeZone = renderedIdx !== undefined
 				&& this.rows.length > 0
-				&& cachedIdx >= EDGE_MARGIN_TOP
-				&& cachedIdx <= this.rows.length - 1 - EDGE_MARGIN_BOTTOM;
+				&& (isFullElfRendered || (
+					(renderedIdx >= EDGE_MARGIN_TOP || this.elfSliceStart === 0)
+					&& (renderedIdx <= this.rows.length - 1 - EDGE_MARGIN_BOTTOM || (this.usingElfSource && this.elfSliceEnd === this.elfRows.length))
+				));
 
-			if (cacheHit) {
+			if (!forceReload && inRenderedSafeZone) {
 				this.syncPcFlags();
 				this.postPcAndBreakpointsOnly(true);
 				return;
 			}
 
-			// Cache miss, jumped to new function, near buffer edge, or forced refresh: load a large 320-instruction block.
-			const instructions = await this.fetchInstructions(session, targetPc, -WINDOW_BEFORE, WINDOW_COUNT);
+			// Primary Keil-style path: static ELF disassembly via objdump (exact alignment, symbols, mixed C source, no unimp .bss).
+			const hasElf = await this.ensureElfLoaded(session, forceReload);
+			if (seq !== this.refreshSeq) { return; }
+			const elfIdx = hasElf ? this.elfAddrIndex.get(this.framePc) : undefined;
+			if (elfIdx !== undefined) {
+				this.usingElfSource = true;
+				if (this.elfRows.length <= FULL_ELF_RENDER_THRESHOLD) {
+					this.elfSliceStart = 0;
+					this.elfSliceEnd = this.elfRows.length;
+				} else {
+					this.elfSliceStart = Math.max(0, elfIdx - ELF_SLICE_BEFORE);
+					this.elfSliceEnd = Math.min(this.elfRows.length, elfIdx + ELF_SLICE_AFTER);
+				}
+				this.rows = this.elfRows.slice(this.elfSliceStart, this.elfSliceEnd);
+				this.rebuildIndex();
+				this.syncPcFlags();
+				this.postFullRows(true);
+				return;
+			}
+
+			// Fallback path (e.g. Boot ROM 0x00001000 or RAM code not in ELF):
+			// Always use instructionOffset: 0 to avoid GDB 16 DAP negative-offset slice bug!
+			this.usingElfSource = false;
+			const instructions = await this.fetchInstructionsForward(session, targetPc, DAP_FORWARD_COUNT);
 			if (seq !== this.refreshSeq) { return; }
 
-			this.rows = this.buildRows(instructions);
+			this.rows = this.buildRowsFromDap(instructions);
 			this.rebuildIndex();
 			this.syncPcFlags();
 			this.postFullRows(true);
@@ -430,7 +592,7 @@ export class DisassemblyView implements vscode.Disposable {
 		return lines[lineNumber - 1];
 	}
 
-	private buildRows(instructions: DapInstruction[]): DisassemblyRow[] {
+	private buildRowsFromDap(instructions: DapInstruction[]): DisassemblyRow[] {
 		let lastSourceKey = '';
 		return instructions.map(inst => {
 			const normalized = normalizeAddress(inst.address);
@@ -483,16 +645,19 @@ export class DisassemblyView implements vscode.Disposable {
 		}
 	}
 
-	private async fetchInstructions(
+	/**
+	 * Queries GDB DAP disassemble strictly forward (instructionOffset: 0).
+	 * GDB 16's DAP implementation mis-slices negative instructionOffset values from the tail of the buffer.
+	 */
+	private async fetchInstructionsForward(
 		session: vscode.DebugSession,
 		memoryReference: string,
-		instructionOffset: number,
 		instructionCount: number
 	): Promise<DapInstruction[]> {
 		const res = await session.customRequest('disassemble', {
 			memoryReference,
 			offset: 0,
-			instructionOffset,
+			instructionOffset: 0,
 			instructionCount,
 			resolveSymbols: true
 		}) as { instructions?: DapInstruction[] };
@@ -516,7 +681,6 @@ export class DisassemblyView implements vscode.Disposable {
 		};
 	}
 
-	/** Lightweight header/status update (used on continued / error / terminate). Never touches instruction rows. */
 	private postStatusOnly(): void {
 		if (!this.panel) { return; }
 		void this.panel.webview.postMessage({
@@ -525,7 +689,6 @@ export class DisassemblyView implements vscode.Disposable {
 		});
 	}
 
-	/** Keil-style zero-flicker PC arrow & breakpoint update on cached rows (no DOM rebuild). */
 	private postPcAndBreakpointsOnly(ensureVisible: boolean): void {
 		if (!this.panel) { return; }
 		void this.panel.webview.postMessage({
@@ -536,14 +699,19 @@ export class DisassemblyView implements vscode.Disposable {
 		});
 	}
 
-	/** Full list update (only on initial load, cache miss / jump, mixed-mode toggle, or manual refresh). */
 	private postFullRows(centerOnPc: boolean): void {
 		if (!this.panel) { return; }
+		const hasMoreUp = this.usingElfSource && this.elfSliceStart > 0;
+		const hasMoreDown = this.usingElfSource
+			? this.elfSliceEnd < this.elfRows.length
+			: this.rows.length > 0;
 		void this.panel.webview.postMessage({
 			type: 'rows',
 			...this.headerPayload(),
 			rows: this.rows,
-			centerOnPc
+			centerOnPc,
+			hasMoreUp,
+			hasMoreDown
 		});
 	}
 

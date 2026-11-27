@@ -301,6 +301,14 @@ export class HardwareService {
 		});
 	}
 
+	private resolveObjdumpFromGdb(gdb: string): string | undefined {
+		const candidate = gdb.replace(/gdb(?:-py3)?(\.exe)?$/i, 'objdump$1');
+		if (candidate && candidate !== gdb) {
+			return candidate;
+		}
+		return undefined;
+	}
+
 	private buildGdbArgs(initCommands?: string[]): string[] {
 		const args = ['--nx', '--quiet', '--interpreter=dap'];
 		for (const cmd of initCommands ?? []) {
@@ -352,7 +360,7 @@ export class HardwareService {
 		});
 		try {
 			const started = await vscode.debug.startDebugging(vscode.workspace.getWorkspaceFolder(project), {
-				type: debugType, request: 'attach', name: sessionName || `Remote GDB (${target})`, program, target, rvSession: id
+				type: debugType, request: 'attach', name: sessionName || `Remote GDB (${target})`, program, target, rvSession: id, rvObjdump: this.resolveObjdumpFromGdb(gdb)
 			});
 			if (!started && !token.isCancellationRequested) {
 				throw new Error(`GDB 无法附加到远程端口 ${target}，请查看 RV-Code 输出。`);
@@ -447,7 +455,7 @@ export class HardwareService {
 		});
 		try {
 			const started = await vscode.debug.startDebugging(vscode.workspace.getWorkspaceFolder(project), {
-				type: debugType, request: 'attach', name: sessionName || `Custom Server (${target})`, program, rvSession: id
+				type: debugType, request: 'attach', name: sessionName || `Custom Server (${target})`, program, rvSession: id, rvObjdump: this.resolveObjdumpFromGdb(gdb)
 			});
 			if (!started && !token.isCancellationRequested) {
 				throw new Error(`GDB 无法附加到外部 GDB Server (${target})，请查看 RV-Code 输出。`);
@@ -501,7 +509,7 @@ export class HardwareService {
 		});
 		try {
 			const started = await vscode.debug.startDebugging(vscode.workspace.getWorkspaceFolder(project), {
-				type: debugType, request: 'attach', name: vscode.l10n.t('Debug WCH-Link Firmware'), program, rvSession: id
+				type: debugType, request: 'attach', name: vscode.l10n.t('Debug WCH-Link Firmware'), program, rvSession: id, rvObjdump: this.resolveObjdumpFromGdb(gdb)
 			});
 			if (!started && !token.isCancellationRequested) {
 				throw new Error(vscode.l10n.t('GDB could not attach to the WCH-Link target. See the RV-Code output.'));
